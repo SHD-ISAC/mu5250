@@ -46,11 +46,11 @@ ubus:x:0:0:99999:7:::
 
 SANITIZED_U60_WIFI = """config global 'global'
 \toption country_code 'CN'
-\toption prefer_pair '2g_5g'
+\toption prefer_pair '5g_6g'
 \toption idle_off_min '10'
 
 config radio 'radio_2g'
-\toption enabled '1'
+\toption enabled '0'
 \toption ssid 'ZTE_U60Pro'
 \toption key '12345678'
 \toption encryption 'sae-mixed'
@@ -70,7 +70,7 @@ config radio 'radio_5g'
 \toption hidden '0'
 
 config radio 'radio_6g'
-\toption enabled '0'
+\toption enabled '1'
 \toption ssid 'ZTE_U60Pro_6G'
 \toption key '12345678'
 \toption encryption 'sae'
