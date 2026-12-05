@@ -377,7 +377,19 @@ return view.extend({
 						'style': 'width:100%;',
 						'value': String(r.txpower || 20)
 					})
-				])
+				]),
+				E('div', { 'style': 'grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:8px 20px;' }, [
+					[ 'ieee80211k', '802.11k 邻居与信标报告' ],
+					[ 'bss_transition', '802.11v BSS 切换' ],
+					[ 'ieee80211r', '802.11r 快速漫游（加密热点）' ]
+				].map(function(opt) {
+					return E('label', { 'style': 'display:flex;align-items:center;gap:6px;' }, [
+						E('input', {
+							'id': 'u60-wf-' + opt[0] + '-' + bandKey, 'type': 'checkbox',
+							'checked': r[opt[0]] !== false ? '' : null
+						}), opt[1]
+					]);
+				}))
 			])
 		]);
 	},
@@ -629,6 +641,9 @@ return view.extend({
 							ssid: ssid,
 							key: key,
 							encryption: enc,
+							ieee80211k: document.getElementById('u60-wf-ieee80211k-' + b).checked,
+							bss_transition: document.getElementById('u60-wf-bss_transition-' + b).checked,
+							ieee80211r: document.getElementById('u60-wf-ieee80211r-' + b).checked,
 							channel: Number(document.getElementById('u60-wf-ch-' + b).value),
 							htmode: document.getElementById('u60-wf-bw-' + b).value,
 							txpower: Number(document.getElementById('u60-wf-txp-' + b).value)

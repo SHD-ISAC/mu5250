@@ -4,7 +4,7 @@
 # 适用底包：国行 MU5250 V1.0.0 系列原厂固件 (B27 / B28 / B31 等同代 Linux 5.15-perf 基线)
 # 核心特性：
 #   - 零分区刷写风险：驻留 /data/openwrt-custom + /etc/rc.common 软接管，不动内核与基带分区
-#   - 自动继承出厂参数：自动同步本机原厂 Wi-Fi 名称/密码与唯一机身 MAC，独立生成 SSH 密钥
+#   - 首次安装使用统一的 Wi-Fi 名称，继承本机无线密码和 MAC，独立生成 SSH 密钥
 #   - 免电脑解锁通话：本机内自动备份并开启基带 5G VoNR / VoLTE 语音与留言能力 (支持无损还原)
 #   - 三重防砖回退：首次单次试运行健康后自动转常驻 + 90 秒看门狗回退 + Reset 复位孔强制回原厂
 # ==============================================================================
@@ -512,30 +512,25 @@ if [ "$IS_UPGRADE" = "1" ]; then
 	SSID_SHOW="$(chroot "$NEW_ROOT" /sbin/uci -q get u60_wifi.radio_5g.ssid 2>/dev/null || echo 已保留原有配置)"
 	ok "已无损继承现有 OpenWrt 配置、密码与主题数据。"
 else
-	# 1. 读取本机中兴原厂 Wi-Fi 名称、密码与国家码写入 u60_wifi
-	ST_SSID_2G="$(stock_uci_get wireless.main_2g.ssid)"
-	ST_SSID_5G="$(stock_uci_get wireless.main_5g.ssid)"
-	ST_KEY_2G="$(stock_uci_get wireless.main_2g.key)"
-	[ -n "$ST_KEY_2G" ] || ST_KEY_2G="$(stock_uci_get wireless.main_2g.key_factory)"
-	ST_KEY_5G="$(stock_uci_get wireless.main_5g.key)"
-	[ -n "$ST_KEY_5G" ] || ST_KEY_5G="$(stock_uci_get wireless.main_5g.key_factory)"
-	[ -n "$ST_KEY_5G" ] || ST_KEY_5G="$ST_KEY_2G"
+	# 1. 三个频段使用同一名称和密码，优先沿用原厂 5 GHz 热点的密码。
+	ST_KEY=""
+	for source in main_5g.key main_5g.key_factory main_2g.key main_2g.key_factory; do
+		candidate="$(stock_uci_get "wireless.$source")"
+		if [ "${#candidate}" -ge 8 ] && [ "${#candidate}" -le 63 ]; then
+			ST_KEY="$candidate"
+			break
+		fi
+	done
+	if [ -z "$ST_KEY" ]; then
+		ST_KEY="$(cat /proc/sys/kernel/random/uuid)"
+		warn "未找到可用的原厂无线密码，已生成随机密码，可在设备屏幕扫码连接。"
+	fi
 	ST_CC="$(stock_uci_get wireless.wifi0.country)"
-
-	[ -n "$ST_SSID_2G" ] || ST_SSID_2G="ZTE_U60Pro"
-	[ -n "$ST_SSID_5G" ] || ST_SSID_5G="$ST_SSID_2G"
-	[ -n "$ST_KEY_2G" ]  || ST_KEY_2G="12345678"
-	[ -n "$ST_KEY_5G" ]  || ST_KEY_5G="$ST_KEY_2G"
-	[ -n "$ST_CC" ]      || ST_CC="CN"
-	SSID_SHOW="$ST_SSID_5G"
-
-	chroot "$NEW_ROOT" /sbin/uci set u60_wifi.global.country_code="$ST_CC"
-	chroot "$NEW_ROOT" /sbin/uci set u60_wifi.radio_2g.ssid="$ST_SSID_2G"
-	chroot "$NEW_ROOT" /sbin/uci set u60_wifi.radio_2g.key="$ST_KEY_2G"
-	chroot "$NEW_ROOT" /sbin/uci set u60_wifi.radio_5g.ssid="$ST_SSID_5G"
-	chroot "$NEW_ROOT" /sbin/uci set u60_wifi.radio_5g.key="$ST_KEY_5G"
-	chroot "$NEW_ROOT" /sbin/uci set u60_wifi.radio_6g.ssid="${ST_SSID_5G}_6G"
-	chroot "$NEW_ROOT" /sbin/uci set u60_wifi.radio_6g.key="$ST_KEY_5G"
+	chroot "$NEW_ROOT" /sbin/uci set "u60_wifi.global.country_code=${ST_CC:-CN}"
+	for band in 2g 5g 6g; do
+		chroot "$NEW_ROOT" /sbin/uci set "u60_wifi.radio_$band.ssid=$SSID_SHOW"
+		chroot "$NEW_ROOT" /sbin/uci set "u60_wifi.radio_$band.key=$ST_KEY"
+	done
 	chroot "$NEW_ROOT" /sbin/uci commit u60_wifi
 
 	# 2. 同步本机出厂 br-lan MAC
@@ -594,7 +589,7 @@ else
 		fi
 	fi
 
-	ok "已自动继承原厂 Wi-Fi ($SSID_SHOW) 与机身唯一 MAC ($MAC_2G)。"
+	ok "已设置三频 Wi-Fi ($SSID_SHOW) 并继承本机 MAC ($MAC_2G)。"
 fi
 
 # 准备每台设备独立的 Dropbear ED25519 SSH 主机密钥
@@ -698,7 +693,7 @@ sync
 printf '\n\033[1;32m============================================================\033[0m\n'
 printf '\033[1;32m  🎉 ZTE U60 Pro OpenWrt %s 安装部署完成！\033[0m\n' "$PKG_VERSION"
 printf '\033[1;32m============================================================\033[0m\n'
-printf '  • Wi-Fi 名称     : %s (密码与原厂保持一致)\n' "$SSID_SHOW"
+printf '  • Wi-Fi 名称     : %s\n' "$SSID_SHOW"
 printf '  • OpenWrt 后台   : http://192.168.0.1\n'
 printf '  • 移动端控制台   : http://192.168.0.1/u60/\n'
 printf '  • 网页电话 (VoNR): https://192.168.0.1/cgi-bin/luci/admin/modem/voice\n'
