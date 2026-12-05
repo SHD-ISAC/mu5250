@@ -11,7 +11,12 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORK_DIR="${WORK_DIR:-$REPO_ROOT/build/work}"
+if [ -z "${WORK_DIR:-}" ]; then
+    case "$REPO_ROOT" in
+        *[[:space:]]*) WORK_DIR="${HOME:-/tmp}/.cache/u60-openwrt-work" ;;
+        *) WORK_DIR="$REPO_ROOT/build/work" ;;
+    esac
+fi
 OPENWRT_DIR="${OPENWRT_DIR:-$WORK_DIR/openwrt}"
 FT_DIR="${FT_DIR:-$WORK_DIR/freetype-musl}"
 OUT_BIN_DIR="$REPO_ROOT/bin"
@@ -21,9 +26,11 @@ FT_VER="2.13.3"
 JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 
 BINS_ONLY=0
+DOWNLOAD_ONLY=0
 BASE_URL="http://192.168.0.2:8000"
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --download-only) DOWNLOAD_ONLY=1; shift ;;
         --bins-only) BINS_ONLY=1; shift ;;
         --base-url)
             [ "$#" -ge 2 ] || { echo "--base-url requires a URL argument" >&2; exit 1; }
@@ -35,6 +42,56 @@ while [ "$#" -gt 0 ]; do
 done
 
 mkdir -p "$WORK_DIR" "$OUT_BIN_DIR" "$OUT_BUILD_DIR"
+
+# Verify and cache FreeType source archive before starting long OpenWrt builds
+DL_DIR="${DL_DIR:-$OUT_BUILD_DIR/cache/dl}"
+mkdir -p "$DL_DIR"
+export DL_DIR="$(cd "$DL_DIR" && pwd)"
+FT_ARCHIVE="$DL_DIR/freetype-$FT_VER.tar.xz"
+FT_SHA256="0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289"
+
+verify_freetype() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        printf '%s  %s\n' "$FT_SHA256" "$1" | sha256sum -c - >/dev/null 2>&1
+    else
+        printf '%s  %s\n' "$FT_SHA256" "$1" | shasum -a 256 -c - >/dev/null 2>&1
+    fi
+}
+
+download_freetype() (
+    set -e
+    if [ -f "$FT_ARCHIVE" ] && verify_freetype "$FT_ARCHIVE"; then
+        echo "==> FreeType download cache verified ($FT_ARCHIVE)"
+        exit 0
+    fi
+    rm -f "$FT_ARCHIVE"
+    tmp="$(mktemp "$FT_ARCHIVE.part.XXXXXX")"
+    trap 'rm -f "$tmp"' EXIT
+    for url in \
+        "https://download.savannah.gnu.org/releases/freetype/freetype-$FT_VER.tar.xz" \
+        "https://downloads.sourceforge.net/project/freetype/freetype2/$FT_VER/freetype-$FT_VER.tar.xz" \
+        "https://sources.buildroot.net/freetype/freetype-$FT_VER.tar.xz"; do
+        echo "==> Downloading FreeType from $url"
+        if curl --fail --location --show-error --silent --proto '=https' --proto-redir '=https' \
+            --connect-timeout 15 --max-time 120 --retry 3 --retry-delay 2 --retry-all-errors \
+            -o "$tmp" "$url" && verify_freetype "$tmp"; then
+            mv -f "$tmp" "$FT_ARCHIVE"
+            exit 0
+        fi
+        echo "WARNING: FreeType download or checksum failed: $url" >&2
+        rm -f "$tmp"
+    done
+    echo "ERROR: all FreeType download sources failed" >&2
+    exit 1
+)
+
+if [ "$DOWNLOAD_ONLY" = "1" ] || [ ! -f "$FT_DIR/lib/libfreetype.a" ]; then
+    echo "==> Preflight: verifying FreeType source archive"
+    download_freetype
+fi
+if [ "$DOWNLOAD_ONLY" = "1" ]; then
+    exit 0
+fi
 
 # ------------------------------------------------------------------------------
 # Step 1: Build OpenWrt 25.12 Base Rootfs & Toolchain (aarch64_generic / musl)
@@ -116,10 +173,8 @@ if [ ! -f "$FT_DIR/lib/libfreetype.a" ]; then
     echo "==> [2/4] Cross-compiling FreeType $FT_VER static library..."
     FT_SRC="$WORK_DIR/freetype-$FT_VER"
     if [ ! -d "$FT_SRC" ]; then
-        curl -fSL "https://download.savannah.gnu.org/releases/freetype/freetype-${FT_VER}.tar.xz" \
-            -o "$WORK_DIR/freetype.tar.xz"
-        tar -xJf "$WORK_DIR/freetype.tar.xz" -C "$WORK_DIR"
-        rm -f "$WORK_DIR/freetype.tar.xz"
+        verify_freetype "$FT_ARCHIVE"
+        tar -xJf "$FT_ARCHIVE" -C "$WORK_DIR"
     fi
     pushd "$FT_SRC" >/dev/null
     CC="$CC" CFLAGS="-O2 -ffunction-sections -fdata-sections -I$TGT_DIR/usr/include" \
@@ -140,21 +195,79 @@ fi
 # Step 3: Cross-Compile All Custom C Daemons, QMI/IPA/Voice Bridges & Screen UI
 # ------------------------------------------------------------------------------
 echo "==> [3/4] Cross-compiling U60 Pro custom C binaries..."
-COMMON_CFLAGS="-std=c11 -O2 -Wall -Wextra -ffunction-sections -fdata-sections -D_GNU_SOURCE"
-QMI_CFLAGS="-I$TGT_DIR/usr/include/libqmi-glib -I$TGT_DIR/usr/include/libqrtr-glib -I$TGT_DIR/usr/include/libmbim-glib -I$TGT_DIR/usr/include/glib-2.0 -I$TGT_DIR/usr/lib/glib-2.0/include -I$TGT_DIR/usr/include/gio-unix-2.0 -I$TGT_DIR/usr/include"
-QMI_LIBS="-L$TGT_DIR/usr/lib -Wl,-rpath-link,$TGT_DIR/usr/lib -lqmi-glib -lqrtr-glib -lgio-2.0 -lgobject-2.0 -lglib-2.0 -pthread"
+COMMON_CFLAGS=(-std=c11 -O2 -Wall -Wextra -ffunction-sections -fdata-sections -D_GNU_SOURCE)
+QMI_CFLAGS=(
+    "-I$TGT_DIR/usr/include/libqmi-glib"
+    "-I$TGT_DIR/usr/include/libqrtr-glib"
+    "-I$TGT_DIR/usr/include/libmbim-glib"
+    "-I$TGT_DIR/usr/include/glib-2.0"
+    "-I$TGT_DIR/usr/lib/glib-2.0/include"
+    "-I$TGT_DIR/usr/include/gio-unix-2.0"
+    "-I$TGT_DIR/usr/include"
+)
+QMI_LIBS=(
+    "-L$TGT_DIR/usr/lib"
+    "-Wl,-rpath-link,$TGT_DIR/usr/lib"
+    -lqmi-glib -lqrtr-glib -lgio-2.0 -lgobject-2.0 -lglib-2.0 -pthread
+)
 
-"$CC" $COMMON_CFLAGS -static "$REPO_ROOT/src/u60-unshare.c" -Wl,--gc-sections -o "$OUT_BIN_DIR/unshare"
-"$CC" $COMMON_CFLAGS "$REPO_ROOT/src/u60-ipa-ctl.c"  -Wl,--gc-sections -o "$OUT_BIN_DIR/u60-ipa-ctl"
-"$CC" $COMMON_CFLAGS "$REPO_ROOT/src/u60-nsmount.c"  -Wl,--gc-sections -o "$OUT_BIN_DIR/u60-nsmount"
-"$CC" $COMMON_CFLAGS "$REPO_ROOT/src/u60-qmi-diag.c" -Wl,--gc-sections -ldl -lpthread -lm -o "$OUT_BIN_DIR/u60-qmi-diag"
-"$CC" $COMMON_CFLAGS -I"$TGT_DIR/usr/include" "$REPO_ROOT/src/u60-voiced.c" \
+"$CC" "${COMMON_CFLAGS[@]}" -static "$REPO_ROOT/src/u60-unshare.c" -Wl,--gc-sections -o "$OUT_BIN_DIR/unshare"
+"$CC" "${COMMON_CFLAGS[@]}" "$REPO_ROOT/src/u60-ipa-ctl.c"  -Wl,--gc-sections -o "$OUT_BIN_DIR/u60-ipa-ctl"
+"$CC" "${COMMON_CFLAGS[@]}" "$REPO_ROOT/src/u60-nsmount.c"  -Wl,--gc-sections -o "$OUT_BIN_DIR/u60-nsmount"
+"$CC" "${COMMON_CFLAGS[@]}" "$REPO_ROOT/src/u60-qmi-diag.c" -Wl,--gc-sections -ldl -lpthread -lm -o "$OUT_BIN_DIR/u60-qmi-diag"
+"$CC" "${COMMON_CFLAGS[@]}" -I"$TGT_DIR/usr/include" "$REPO_ROOT/src/u60-voiced.c" \
     -Wl,--gc-sections -L"$TGT_DIR/usr/lib" -Wl,-rpath-link,"$TGT_DIR/usr/lib" \
     -lssl -lcrypto -ldl -lpthread -lm -o "$OUT_BIN_DIR/u60-voiced"
-"$CC" $COMMON_CFLAGS $QMI_CFLAGS "$REPO_ROOT/src/u60-qmi-wwan.c" -Wl,--gc-sections $QMI_LIBS -o "$OUT_BIN_DIR/u60-qmi-wwan"
-"$CC" $COMMON_CFLAGS $QMI_CFLAGS "$REPO_ROOT/src/u60-nas-ctl.c"  -Wl,--gc-sections $QMI_LIBS -o "$OUT_BIN_DIR/u60-nas-ctl"
+"$CC" "${COMMON_CFLAGS[@]}" "${QMI_CFLAGS[@]}" "$REPO_ROOT/src/u60-qmi-wwan.c" -Wl,--gc-sections "${QMI_LIBS[@]}" -o "$OUT_BIN_DIR/u60-qmi-wwan"
+"$CC" "${COMMON_CFLAGS[@]}" "${QMI_CFLAGS[@]}" "$REPO_ROOT/src/u60-nas-ctl.c"  -Wl,--gc-sections "${QMI_LIBS[@]}" -o "$OUT_BIN_DIR/u60-nas-ctl"
+"$CC" "${COMMON_CFLAGS[@]}" "$REPO_ROOT/src/u60-sim.c"                         -Wl,--gc-sections -o "$OUT_BIN_DIR/u60-sim"
 
-for b in unshare u60-ipa-ctl u60-nsmount u60-qmi-diag u60-voiced u60-qmi-wwan u60-nas-ctl; do
+# Build built-in eUICC LPA (u60-lpac = lpac 2.3.0 + AF_QIPCRTR UIM APDU + OpenSSL 3 HTTPS)
+LPAC_VER="2.3.0"
+LPAC_SHA256="661dffbd1e9e5732dab4a0bb0a9837d4906c8c66bd748bda262fe3e8d3e420f6"
+LPAC_TAR="$DL_DIR/lpac-$LPAC_VER.tar.gz"
+if [ ! -f "$LPAC_TAR" ]; then
+    curl --fail --location --silent --show-error --retry 3 \
+        --proto '=https' --proto-redir '=https' \
+        -o "$LPAC_TAR" "https://codeload.github.com/estkme-group/lpac/tar.gz/refs/tags/v$LPAC_VER"
+fi
+printf '%s  %s\n' "$LPAC_SHA256" "$LPAC_TAR" | sha256sum -c -
+LPAC_WORK=$(mktemp -d)
+tar -xzf "$LPAC_TAR" --strip-components=1 -C "$LPAC_WORK"
+patch -d "$LPAC_WORK" -p1 < "$REPO_ROOT/patches/euicc/lpac-2.3.0-stdin-and-verified-https.patch"
+printf '#ifndef LPAC_VERSION_H_\n#define LPAC_VERSION_H_\n#define LPAC_VERSION "%s"\n#endif\n' "$LPAC_VER" > "$LPAC_WORK/src/version.h"
+mkdir -p "$LPAC_WORK/obj"
+lpac_idx=0
+for lf in \
+    "$LPAC_WORK"/cjson/*.c \
+    "$LPAC_WORK"/euicc/*.c \
+    "$LPAC_WORK"/utils/lpac/utils.c \
+    "$LPAC_WORK"/driver/driver.c \
+    "$LPAC_WORK"/driver/apdu/stdio.c \
+    "$LPAC_WORK"/driver/apdu/at_common.c \
+    "$LPAC_WORK"/driver/apdu/at.c \
+    "$LPAC_WORK"/driver/http/stdio.c \
+    "$LPAC_WORK"/src/*.c \
+    "$LPAC_WORK"/src/applet/*.c \
+    "$LPAC_WORK"/src/applet/chip/*.c \
+    "$LPAC_WORK"/src/applet/notification/*.c \
+    "$LPAC_WORK"/src/applet/profile/*.c \
+    "$REPO_ROOT/src/u60-lpac-qmi-qrtr.c" \
+    "$REPO_ROOT/src/u60-lpac-http-openssl.c"
+do
+    lpac_idx=$((lpac_idx + 1))
+    "$CC" "${COMMON_CFLAGS[@]}" -std=gnu99 \
+        -DLPAC_WITH_APDU_QMI_QRTR -DLPAC_WITH_APDU_AT -DLPAC_WITH_HTTP_CURL \
+        -I"$LPAC_WORK" -I"$LPAC_WORK/euicc" -I"$LPAC_WORK/cjson" -I"$LPAC_WORK/utils" \
+        -I"$LPAC_WORK/driver" -I"$LPAC_WORK/src" -I"$TGT_DIR/usr/include" \
+        -c "$lf" -o "$LPAC_WORK/obj/o_${lpac_idx}.o"
+done
+"$CC" "${COMMON_CFLAGS[@]}" "$LPAC_WORK"/obj/*.o \
+    -Wl,--gc-sections -L"$TGT_DIR/usr/lib" -Wl,-rpath-link,"$TGT_DIR/usr/lib" \
+    -lssl -lcrypto -o "$OUT_BIN_DIR/u60-lpac"
+rm -rf "$LPAC_WORK"
+
+for b in unshare u60-ipa-ctl u60-nsmount u60-qmi-diag u60-voiced u60-qmi-wwan u60-nas-ctl u60-sim u60-lpac; do
     [ -f "$OUT_BIN_DIR/$b" ] && "$STRIP" "$OUT_BIN_DIR/$b" && chmod 0755 "$OUT_BIN_DIR/$b"
 done
 for b in procd dropbearconvert; do
@@ -163,6 +276,18 @@ for b in procd dropbearconvert; do
         chmod 0755 "$OUT_BIN_DIR/$b"
     fi
 done
+
+    if [ ! -f "$OUT_BIN_DIR/mihomo" ]; then
+        MIHOMO_VER="${MIHOMO_VER:-v1.19.34}"
+        MIHOMO_GZ="$DL_DIR/mihomo-linux-arm64-$MIHOMO_VER.gz"
+        if [ -f "$MIHOMO_GZ" ] || curl --fail --location --silent --show-error --retry 3 \
+            -o "$MIHOMO_GZ" "https://github.com/MetaCubeX/mihomo/releases/download/$MIHOMO_VER/mihomo-linux-arm64-$MIHOMO_VER.gz"; then
+            gzip -dc "$MIHOMO_GZ" > "$OUT_BIN_DIR/mihomo.part" && mv -f "$OUT_BIN_DIR/mihomo.part" "$OUT_BIN_DIR/mihomo"
+            chmod 0755 "$OUT_BIN_DIR/mihomo"
+        else
+            echo "WARNING: Optional mihomo binary not downloaded; bundle will omit OpenClash core." >&2
+        fi
+    fi
 
 OPENWRT_DIR="$OPENWRT_DIR" FT_DIR="$FT_DIR" bash "$REPO_ROOT/native-screen/build.sh" \
     "$REPO_ROOT/native-screen" \
