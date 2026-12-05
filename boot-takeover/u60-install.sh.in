@@ -4,7 +4,7 @@
 # 适用底包：国行 MU5250 V1.0.0 系列原厂固件 (B27 / B28 / B31 等同代 Linux 5.15-perf 基线)
 # 核心特性：
 #   - 零分区刷写风险：驻留 /data/openwrt-custom + /etc/rc.common 软接管，不动内核与基带分区
-#   - 首次安装使用统一的 Wi-Fi 名称，继承本机无线密码和 MAC，独立生成 SSH 密钥
+#   - 首次安装时三频共用本机原厂 5 GHz 热点的名称和密码，继承本机 MAC 并独立生成 SSH 密钥
 #   - 免电脑解锁通话：本机内自动备份并开启基带 5G VoNR / VoLTE 语音与留言能力 (支持无损还原)
 #   - 三重防砖回退：首次单次试运行健康后自动转常驻 + 90 秒看门狗回退 + Reset 复位孔强制回原厂
 # ==============================================================================
@@ -465,7 +465,6 @@ if [ "$IS_UPGRADE" = "1" ]; then
 	restore_extra_apks "$CUSTOM_BASE/current" "$NEW_ROOT" "$STATE_DIR" || :
 fi
 
-SSID_SHOW="ZTE_U60Pro"
 if [ "$IS_UPGRADE" = "1" ]; then
 	OLD_ROOT="$CUSTOM_BASE/current"
 	for _keep in \
@@ -512,7 +511,19 @@ if [ "$IS_UPGRADE" = "1" ]; then
 	SSID_SHOW="$(chroot "$NEW_ROOT" /sbin/uci -q get u60_wifi.radio_5g.ssid 2>/dev/null || echo 已保留原有配置)"
 	ok "已无损继承现有 OpenWrt 配置、密码与主题数据。"
 else
-	# 1. 三个频段使用同一名称和密码，优先沿用原厂 5 GHz 热点的密码。
+	# 1. 三个频段共用原厂 5 GHz 热点的完整名称和密码。
+	SSID_SHOW="ZTE_U60Pro"
+	for source in wireless.main_5g.ssid wireless.main_2g.ssid; do
+		candidate="$(stock_uci_get "$source")"
+		case "$candidate" in
+			''|*[[:cntrl:]]*) continue ;;
+		esac
+		# SSID 最长 32 字节，中文等多字节字符也按字节计数。
+		[ "$(printf '%s' "$candidate" | wc -c)" -le 32 ] || continue
+		SSID_SHOW="$candidate"
+		break
+	done
+
 	ST_KEY=""
 	for source in main_5g.key main_5g.key_factory main_2g.key main_2g.key_factory; do
 		candidate="$(stock_uci_get "wireless.$source")"
