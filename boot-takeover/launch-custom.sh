@@ -1,6 +1,7 @@
 #!/bin/sh
 # Launcher + 90s Auto-Fallback Watchdog for ZTE U60 Pro (B31) OpenWrt 25.12.6 Single-Userspace
 set -u
+umask 022
 
 CUSTOM_BASE="/data/openwrt-custom"
 ROOTFS="$CUSTOM_BASE/current"
@@ -22,19 +23,6 @@ klog() {
 	printf '[u60-takeover] %s\n' "$*" > /dev/kmsg 2>/dev/null || :
 }
 
-if [ -f "$STATE_DIR/cleanup_old_rootfs" ]; then
-	_old_rf="$(cat "$STATE_DIR/cleanup_old_rootfs" 2>/dev/null || :)"
-	_cur_rf="$(readlink "$CUSTOM_BASE/current" 2>/dev/null || :)"
-	case "$_old_rf" in
-		"$CUSTOM_BASE/versions/"*)
-			if [ "$_old_rf" != "$_cur_rf" ] && [ -d "$_old_rf" ]; then
-				rm -rf "$_old_rf" 2>/dev/null || :
-			fi
-			;;
-	esac
-	rm -f "$STATE_DIR/cleanup_old_rootfs" 2>/dev/null || :
-fi
-
 stop_bootsplash() {
 	if [ -f /tmp/.u60-bootsplash.pid ]; then
 		_bspid="$(cat /tmp/.u60-bootsplash.pid 2>/dev/null || :)"
@@ -52,7 +40,59 @@ fallback_to_stock() {
 	reason="$1"
 	klog "CRITICAL: Custom OpenWrt failed ($reason) -> falling back to Stock firmware!"
 	stop_bootsplash
-	rm -f "$STATE_DIR/promote_on_healthy"
+
+	# Persist a permanent diagnostic snapshot BEFORE killing container processes or rolling back
+	# current_rootfs, and never clear last_rollback_reason / last_rollback_report.log on subsequent
+	# healthy boots so root causes of upgrade rollbacks are always inspectable afterwards.
+	_rb_ts="$(date -Iseconds 2>/dev/null || date)"
+	_rb_cur_rf="$(readlink "$CUSTOM_BASE/current" 2>/dev/null || echo unknown)"
+	_rb_prev_rf="$(cat "$STATE_DIR/previous_rootfs" 2>/dev/null || echo none)"
+	printf '%s | %s | failed_rootfs=%s\n' "$_rb_ts" "$reason" "$_rb_cur_rf" > "$STATE_DIR/last_rollback_reason" 2>/dev/null || :
+	{
+		echo "=== U60 ROLLBACK DIAGNOSTIC REPORT ==="
+		echo "timestamp=$_rb_ts"
+		echo "reason=$reason"
+		echo "failed_rootfs=$_rb_cur_rf"
+		echo "previous_rootfs=$_rb_prev_rf"
+		echo "rollback_on_fail=$( [ -f "$STATE_DIR/rollback_on_fail" ] && echo yes || echo no )"
+		echo "boot_fail_count=$(cat "$STATE_DIR/boot_fail_count" 2>/dev/null || echo ?)"
+		echo "--- br-lan addr ---"
+		ip -4 addr show dev br-lan 2>&1 || :
+		echo "--- listening tcp/tcp6 ---"
+		awk '$4 == "0A" {print FILENAME, $2, $4}' /proc/net/tcp /proc/net/tcp6 2>/dev/null || :
+		echo "--- custom rootfs processes ---"
+		for _dp in /proc/[0-9]*; do
+			[ "$_dp/root" -ef "$ROOTFS" ] 2>/dev/null || continue
+			_dpid="${_dp#/proc/}"
+			_dcmd="$(tr '\0' ' ' < "$_dp/cmdline" 2>/dev/null || :)"
+			_dwch="$(cat "$_dp/wchan" 2>/dev/null || :)"
+			printf '  %s [wchan=%s] %s\n' "$_dpid" "${_dwch:-?}" "${_dcmd:-<kernel>}"
+		done
+		echo "--- rootfs & runtime dir permissions ---"
+		ls -ld /data "$CUSTOM_BASE" "$CUSTOM_BASE/versions" "$ROOTFS" "$ROOTFS/tmp" "$ROOTFS/tmp/run" "$ROOTFS/tmp/run/ubus" "$ROOTFS/var" 2>&1 || :
+		echo "--- kernel dmesg (procd / ubus / hotplug / u60 / avc) ---"
+		dmesg 2>/dev/null | grep -iE "procd|ubus|hotplug|u60|avc:" | tail -n 80 || :
+		echo "--- tail boot.log ---"
+		tail -n 80 "$STATE_DIR/boot.log" 2>/dev/null || :
+		echo "--- tail procd-console.log ---"
+		tail -n 80 "$STATE_DIR/procd-console.log" 2>/dev/null || :
+	} > "$STATE_DIR/last_rollback_report.log" 2>/dev/null || :
+
+	rm -f "$STATE_DIR/promote_on_healthy" "$STATE_DIR/cleanup_old_rootfs"
+	if [ -f "$STATE_DIR/rollback_on_fail" ]; then
+		rm -f "$STATE_DIR/rollback_on_fail"
+		_prev_rf="$(cat "$STATE_DIR/previous_rootfs" 2>/dev/null || :)"
+		_cur_rf="$(readlink "$CUSTOM_BASE/current" 2>/dev/null || :)"
+		case "$_prev_rf" in
+			"$CUSTOM_BASE/versions/"*)
+				if [ "$_prev_rf" != "$_cur_rf" ] && [ -x "$_prev_rf/sbin/procd" ]; then
+					ln -sfn "$_prev_rf" "$CUSTOM_BASE/current"
+					echo "0" > "$STATE_DIR/boot_fail_count"
+					klog "Upgrade health check failed -> rolled back $CUSTOM_BASE/current to $_prev_rf for next boot"
+				fi
+				;;
+		esac
+	fi
 	echo "$reason" > "$STATE_DIR/last_fallback_reason"
 	echo "FALLBACK_TO_STOCK ($reason)" > "$STATE_DIR/last_boot_status"
 	sync
@@ -115,8 +155,8 @@ klog "Preparing hardware and kernel modules for OpenWrt 25.12.6 single-userspace
 
 # 0. Prevent SDX75 MPSS baseband assertions from causing Sahara RAMDUMP hard-freezes:
 #    Enable graceful 3-second remoteproc0 SSR recovery instead of kernel panic.
-echo 0 > /sys/module/qcom_dload_mode/parameters/download_mode 2>/dev/null || :
-echo enabled > /sys/class/remoteproc/remoteproc0/recovery 2>/dev/null || :
+[ -w /sys/module/qcom_dload_mode/parameters/download_mode ] && { echo 0 > /sys/module/qcom_dload_mode/parameters/download_mode; } 2>/dev/null || :
+[ -w /sys/class/remoteproc/remoteproc0/recovery ] && { echo enabled > /sys/class/remoteproc/remoteproc0/recovery; } 2>/dev/null || :
 
 # 1. Stop redundant early daemons while KEEPING zte_ubus_bsp_usb so USB Type-C / ecm0 enumerates natively
 ubus call service delete '{"name":"urngd"}' >/dev/null 2>&1 || :
@@ -127,9 +167,10 @@ killall urngd 2>/dev/null || :
 #    CRITICAL: btpower.ko binds soc:bt_wcn7850 so all 5 WCN7851 RPMh regulators
 #    (smpb2/smpb4/smpb7/ldob15/ldob6) reach state_synced=1 for deep AOSS/CXSD/DDR sleep!
 KREL="$(uname -r 2>/dev/null || echo 5.15-perf)"
+KREL_BASE="${KREL%-patched}"
 insmod_ko() {
 	_ko="$1"
-	for _cand in "/lib/modules/$_ko" "/lib/modules/bt/$_ko" "/lib/modules/5.15-perf/$_ko" "/lib/modules/$KREL/$_ko" "/lib/modules/5.15-perf/extra/$_ko" "/lib/modules/$KREL/extra/$_ko"; do
+	for _cand in "/lib/modules/$_ko" "/lib/modules/bt/$_ko" "/lib/modules/5.15-perf/$_ko" "/lib/modules/$KREL/$_ko" "/lib/modules/$KREL_BASE/$_ko" "/lib/modules/5.15-perf/extra/$_ko" "/lib/modules/$KREL/extra/$_ko" "/lib/modules/$KREL_BASE/extra/$_ko"; do
 		if [ -f "$_cand" ]; then
 			insmod "$_cand" 2>/dev/null || :
 			return 0
@@ -244,7 +285,18 @@ if [ -f /sys/class/android_usb/android0/usb_op ] && [ ! -f /tmp/u60-allow-diag-u
 		echo 2 > /sys/class/android_usb/android0/usb_op 2>/dev/null || :
 fi
 
+is_boot_usb_host_role() {
+	[ "$(cat /sys/devices/platform/soc/a600000.ssusb/mode 2>/dev/null || :)" = "host" ] && return 0
+	[ "$(cat /sys/class/usb_role/a600000.ssusb-role-switch/role 2>/dev/null || :)" = "host" ] && return 0
+	case "$(cat /sys/class/typec/port0/data_role 2>/dev/null || :)" in *"[host]"*) return 0 ;; esac
+	return 1
+}
+
 ensure_openwrt_usb_gadget() {
+	if is_boot_usb_host_role; then
+		echo "" > /sys/kernel/config/usb_gadget/g1/UDC 2>/dev/null || :
+		return 0
+	fi
 	[ -d /sys/kernel/config/usb_gadget/g1/functions ] && mkdir -p /sys/kernel/config/usb_gadget/g1/functions/ncm.0 2>/dev/null || :
 	_f1_tgt="$(readlink /sys/kernel/config/usb_gadget/g1/configs/c.1/f1 2>/dev/null || :)"
 	_udc_cur="$(cat /sys/kernel/config/usb_gadget/g1/UDC 2>/dev/null || :)"
@@ -260,20 +312,21 @@ ensure_openwrt_usb_gadget() {
 		_want_vid="0x19d2"; _want_pid="0x1408"; _want_fn="ncm"
 	fi
 
-	if [ "$_need_usb" = "1" ] && [ ! -f /tmp/u60-allow-diag-usb ]; then
+	if [ "$_need_usb" = "1" ] && [ ! -f /tmp/u60-allow-diag-usb ] && ! is_boot_usb_host_role; then
 		udcname="$(ls -1 /sys/class/udc 2>/dev/null | head -n 1 || :)"
 		if [ -n "$udcname" ] && [ -x /sbin/usb/compositions/usb_switch ]; then
 			klog "Configuring USB Gadget composition ${_want_vid}:${_want_pid} (${_want_fn})"
 			from_adb="y" /sbin/usb/compositions/usb_switch "$_want_vid" "$_want_pid" "$_want_fn" "$_usb_ser" >/dev/null 2>&1 || :
 			for _u in 1 2 3 4 5; do
-				([ -d /sys/class/net/usb0 ] || [ -L /sys/class/net/usb0 ] || [ -d /sys/class/net/usb1 ] || [ -L /sys/class/net/usb1 ] || [ -d /sys/class/net/usb2 ] || [ -L /sys/class/net/usb2 ] || [ -d /sys/class/net/usb3 ] || [ -L /sys/class/net/usb3 ] || [ -d /sys/class/net/ncm0 ] || [ -L /sys/class/net/ncm0 ] || [ -d /sys/class/net/ecm0 ] || [ -L /sys/class/net/ecm0 ] || [ -d /sys/class/net/rndis0 ] || [ -L /sys/class/net/rndis0 ]) && break
+				is_boot_usb_host_role && break
+				([ -d /sys/class/net/usb0 ] || [ -d /sys/class/net/usb1 ] || [ -d /sys/class/net/usb2 ] || [ -d /sys/class/net/usb3 ] || [ -d /sys/class/net/ncm0 ] || [ -d /sys/class/net/ecm0 ] || [ -d /sys/class/net/rndis0 ]) && break
 				sleep 1
 			done
 		fi
 	fi
 
 	for _uif in usb0 usb1 usb2 usb3 ecm0 rndis0 ncm0; do
-		if [ -d "/sys/class/net/$_uif" ] || [ -L "/sys/class/net/$_uif" ]; then
+		if [ -d "/sys/class/net/$_uif" ]; then
 			case "$_uif" in
 				usb*)
 					case "$(readlink "/sys/class/net/$_uif" 2>/dev/null || :)" in *xhci*) continue ;; esac
@@ -300,6 +353,13 @@ for _u in 1 2 3 4 5; do
 	sleep 1
 done
 ensure_openwrt_usb_gadget
+
+# Strip legacy static USB gadget / eth0 ports from br-lan in /etc/config/network so netifd
+# never calls br_add_if on a half-unregistered usb0 kobject during xHCI host role flips.
+if [ -f "$ROOTFS/etc/config/network" ] && grep -qE "list[[:space:]]+ports[[:space:]]+'(usb[0-9]|ncm0|ecm0|rndis0|eth0)'" "$ROOTFS/etc/config/network" 2>/dev/null; then
+	grep -vE "^[[:space:]]*list[[:space:]]+ports[[:space:]]+'(usb[0-9]|ncm0|ecm0|rndis0|eth0)'[[:space:]]*$" "$ROOTFS/etc/config/network" > "$ROOTFS/etc/config/network.u60tmp" 2>/dev/null && \
+		mv -f "$ROOTFS/etc/config/network.u60tmp" "$ROOTFS/etc/config/network" 2>/dev/null || rm -f "$ROOTFS/etc/config/network.u60tmp" 2>/dev/null || :
+fi
 
 # 3. Tune WCN7851 Wi-Fi 7 INI (6GHz 320MHz + TSO/FISA + dp_max_clients=64 + dp_reo_dst_ring=3584 + gIPAConfig=0)
 #    in RAM via bind-mount STRICTLY BEFORE loading wlan.ko!
@@ -338,10 +398,11 @@ elif [ -f "$STATE_DIR/WCNSS_qcom_cfg.ini" ]; then
 	sed -i -e 's/^oem_6g_support_disable=.*/oem_6g_support_disable=0/' \
 	       -e 's/^BandCapability=.*/BandCapability=7/' \
 	       -e 's/^gIPAConfig=.*/gIPAConfig=0/' \
-	       -e 's/^TSOEnable=.*/TSOEnable=1/' \
+	       -e 's/^TSOEnable=.*/TSOEnable=0/' \
+	       -e 's/^dp_rx_fisa_enable=.*/dp_rx_fisa_enable=0/' \
 	       -e 's/^dp_reo_dst_ring=.*/dp_reo_dst_ring=3584/' \
 	       -e 's/^dp_max_clients=.*/dp_max_clients=64/' \
-	       -e 's/^dp_rx_fst_in_cmem=.*/dp_rx_fst_in_cmem=1/' \
+	       -e 's/^dp_rx_fst_in_cmem=.*/dp_rx_fst_in_cmem=0/' \
 	       -e 's/^dp_rx_refill_buff_pool=.*/dp_rx_refill_buff_pool=1/' \
 	       -e 's/^dp_tx_desc=.*/dp_tx_desc=2048/' \
 	       -e 's/^dp_tx_ext_desc=.*/dp_tx_ext_desc=2048/' \
@@ -366,8 +427,20 @@ if [ ! -d /sys/module/wlan ]; then
 	_wlan_ko="/lib/modules/5.15-perf/extra/wlan.ko"
 	[ -f "$_wlan_ko" ] || _wlan_ko="/lib/modules/$KREL/extra/wlan.ko"
 	[ -f "$_wlan_ko" ] || _wlan_ko="$(find /lib/modules -name wlan.ko 2>/dev/null | head -n 1 || :)"
-	klog "Loading signed vendor Wi-Fi 7 driver $_wlan_ko"
-	[ -n "$_wlan_ko" ] && insmod "$_wlan_ko" || klog "Warning: insmod wlan.ko returned $?"
+	_wlan_cc="$(awk '
+		/^config / { sec = $3; gsub(/[\x27"]/, "", sec) }
+		sec == "global" && $1 == "option" && $2 == "country_code" { cc = $3; gsub(/[\x27"]/, "", cc) }
+		sec == "radio_6g" && $1 == "option" && $2 == "enabled" { e6 = $3; gsub(/[\x27"]/, "", e6) }
+		END {
+			if (e6 == "1" && (cc == "" || cc == "CN" || cc == "00")) cc = "US"
+			if (cc ~ /^[A-Z][A-Z]$/) print cc
+		}
+	' "$ROOTFS/etc/config/u60_wifi" 2>/dev/null || :)"
+	klog "Loading signed vendor Wi-Fi 7 driver $_wlan_ko (country=${_wlan_cc:-default})"
+	if [ -n "$_wlan_ko" ]; then
+		insmod "$_wlan_ko" ${_wlan_cc:+country_code=$_wlan_cc} 2>/dev/null || \
+			insmod "$_wlan_ko" || klog "Warning: insmod wlan.ko returned $?"
+	fi
 fi
 
 attempt=0
@@ -472,6 +545,9 @@ mkdir -p "$ROOTFS/proc" "$ROOTFS/sys" "$ROOTFS/dev" "$ROOTFS/tmp" "$ROOTFS/etc/m
 ensure_openwrt_usb_gadget
 
 # 4. Launch OpenWrt 25.12.6 subreaper procd inside private mount namespace
+if [ ! -x "$ROOTFS/sbin/procd" ] || ! grep -qa 'PROCD_SUBREAPER' "$ROOTFS/sbin/procd" 2>/dev/null; then
+	fallback_to_stock "procd_missing_subreaper_patch"
+fi
 echo "2|启动服务" > /tmp/.u60-boot-stage 2>/dev/null || :
 if [ -f "$STATE_DIR/procd-console.log" ] && [ "$(wc -c < "$STATE_DIR/procd-console.log" 2>/dev/null || echo 0)" -gt 524288 ]; then
 	mv -f "$STATE_DIR/procd-console.log" "$STATE_DIR/procd-console.log.prev" 2>/dev/null || :
@@ -479,14 +555,18 @@ fi
 klog "Starting OpenWrt 25.12.6 procd from $ROOTFS"
 "$UNSHARE_BIN" --mount --propagation private -- /bin/sh -c '
 	set -eu
+	umask 022
 	R="'"$ROOTFS"'"
+	chmod 0755 "$R" 2>/dev/null || :
 	mount --bind "$R" "$R"
 	mount -t tmpfs -o mode=1777,nosuid,nodev,noatime,size=256M tmpfs "$R/tmp"
-	mkdir -p "$R/tmp/run" "$R/tmp/lock" "$R/tmp/log" "$R/tmp/state"
+	mkdir -p -m 0755 "$R/tmp/run" "$R/tmp/lock" "$R/tmp/log" "$R/tmp/state"
+	chmod 0755 "$R/tmp/run" "$R/tmp/lock" "$R/tmp/log" "$R/tmp/state" 2>/dev/null || :
 	[ -f /tmp/.u60-usb-ids ] && cp -pf /tmp/.u60-usb-ids "$R/tmp/.u60-usb-ids" 2>/dev/null || :
 	mount --bind /proc "$R/proc"
 	mount --rbind /sys "$R/sys"
 	mount --rbind /dev "$R/dev"
+	chmod 0666 "$R/dev/null" "$R/dev/zero" "$R/dev/random" "$R/dev/urandom" 2>/dev/null || :
 	mount --bind "'"$MIHOMO_DATA"'" "$R/etc/mihomo"
 	mount --bind "'"$OPENCLASH_DATA"'" "$R/etc/openclash"
 	mount --bind "'"$CUSTOM_BASE"'" "$R/data/openwrt-custom"
@@ -703,17 +783,27 @@ if [ "$healthy" != "1" ]; then
 	fallback_to_stock "health_watchdog_timeout_90s_lan${has_lan}_ssh${has_ssh}_http${has_http}"
 fi
 
-# Ensure USB Ethernet interfaces are enslaved to br-lan if plugged in
-for _uif in usb0 usb1 usb2 usb3 ecm0 rndis0 ncm0; do
-	if [ -d "/sys/class/net/$_uif" ] || [ -L "/sys/class/net/$_uif" ]; then
-		case "$_uif" in
-			usb*)
-				case "$(readlink "/sys/class/net/$_uif" 2>/dev/null || :)" in *xhci*) continue ;; esac
-				;;
-		esac
-		ip link set dev "$_uif" master br-lan 2>/dev/null || :
-		ip link set dev "$_uif" up 2>/dev/null || :
-	fi
+# Ensure live USB Ethernet interfaces (peripheral Gadget or xHCI Host NIC) are enslaved to br-lan
+if ! is_boot_usb_host_role && [ -n "$(cat /sys/kernel/config/usb_gadget/g1/UDC 2>/dev/null || :)" ]; then
+	for _uif in usb0 usb1 usb2 usb3 ecm0 rndis0 ncm0; do
+		if [ -d "/sys/class/net/$_uif" ]; then
+			case "$_uif" in
+				usb*)
+					case "$(readlink "/sys/class/net/$_uif" 2>/dev/null || :)" in *xhci*) continue ;; esac
+					;;
+			esac
+			ip link set dev "$_uif" master br-lan 2>/dev/null || :
+			ip link set dev "$_uif" up 2>/dev/null || :
+		fi
+	done
+fi
+for _eif in /sys/class/net/eth[0-9]*; do
+	[ -d "$_eif" ] || continue
+	case "$(readlink "$_eif" 2>/dev/null || :)" in
+		*xhci*|*usb*)
+			ip link set dev "${_eif##*/}" master br-lan txqueuelen 2000 up 2>/dev/null || :
+			;;
+	esac
 done
 
 # Confirm A/B boot slot healthy in GPT attributes (replaces skipped S97ab-updater.init)
@@ -728,6 +818,23 @@ if [ -f "$STATE_DIR/promote_on_healthy" ]; then
 	rm -f "$STATE_DIR/promote_on_healthy"
 	echo "persistent" > "$STATE_DIR/boot_mode"
 	klog "First-boot trial verified healthy -> auto-promoted boot_mode to persistent"
+fi
+rm -f "$STATE_DIR/rollback_on_fail" 2>/dev/null || :
+if [ -f "$STATE_DIR/cleanup_old_rootfs" ]; then
+	_old_rf="$(cat "$STATE_DIR/cleanup_old_rootfs" 2>/dev/null || :)"
+	_cur_rf="$(readlink "$CUSTOM_BASE/current" 2>/dev/null || :)"
+	case "$_old_rf" in
+		"$CUSTOM_BASE/versions/"*)
+			if [ "$_old_rf" != "$_cur_rf" ] && [ -d "$_old_rf" ]; then
+				rm -rf "$_old_rf" 2>/dev/null || :
+				if [ "$(cat "$STATE_DIR/previous_rootfs" 2>/dev/null || :)" = "$_old_rf" ]; then
+					rm -f "$STATE_DIR/previous_rootfs" 2>/dev/null || :
+				fi
+				klog "Post-healthcheck cleanup removed deferred old rootfs $_old_rf"
+			fi
+			;;
+	esac
+	rm -f "$STATE_DIR/cleanup_old_rootfs" 2>/dev/null || :
 fi
 echo "0" > "$STATE_DIR/boot_fail_count"
 echo "HEALTHY $(date -Iseconds 2>/dev/null || date)" > "$STATE_DIR/last_boot_status"

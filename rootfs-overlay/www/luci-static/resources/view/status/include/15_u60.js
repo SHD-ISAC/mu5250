@@ -18,10 +18,19 @@ function fmtBytes(b) {
 	return b + ' B';
 }
 
+var lastWebBeatMs = 0;
+function touchWebActive() {
+	var now = Date.now();
+	if (now - lastWebBeatMs < 6000) return;
+	lastWebBeatMs = now;
+	fs.write('/tmp/u60-web.active', String(Math.floor(now / 1000)) + '\n').catch(function() {});
+}
+
 return baseclass.extend({
 	title: _('蜂窝基带 · Wi-Fi 7 · 电源与温控'),
 
 	load: function() {
+		touchWebActive();
 		return L.resolveDefault(fs.read('/tmp/u60-state.json'), '{}').then(function(raw) {
 			try { return JSON.parse(raw || '{}'); }
 			catch (e) { return {}; }
@@ -54,9 +63,15 @@ return baseclass.extend({
 		if (r6.active) wifiBadges.push('6G CH' + (r6.live ? r6.live.channel : r6.channel) + ' (' + (r6.live ? r6.live.width_mhz : 320) + ' MHz)');
 
 		var rcm = Number((p.rev_chg_mode != null ? p.rev_chg_mode : p.reverse_charge_mode) || 0);
+		var cpol = Number((p.chg_policy != null ? p.chg_policy : p.charge_policy) || 0);
+		var directShort = (cpol === 2)
+			? '旁路直供 (USB 直供)'
+			: ((cpol === 1 || Number(p.zte_customer_mode || 1) === 2)
+				? '旁路直供 (80% 保护)'
+				: ((p.battery_pct != null && p.battery_pct >= 100) ? '已充满 (USB 直供)' : '旁路直供'));
 		var pModeStr = p.mode === 'otg'
 			? (rcm === 2 ? '18W 快充供电' : '反向供电 (OTG)')
-			: (p.mode === 'direct' ? '旁路直供' : (p.charging ? '正在充电' : '电池供电'));
+			: (p.mode === 'direct' ? directShort : (p.charging ? '正在充电' : '电池供电'));
 
 		var container = E('div', { 'style': 'display:flex;flex-direction:column;gap:12px;' });
 
@@ -67,6 +82,9 @@ return baseclass.extend({
 				E('span', {
 					'style': 'display:inline-block;padding:3px 10px;border-radius:999px;font-weight:700;font-size:12px;color:#fff;background:' + sigColor
 				}, [ st.airplane_mode ? '飞行模式' : ((m.operator_zh || '搜索网络中') + ' · ' + (m.rat || '5G')) ]),
+				(!st.airplane_mode && m.hst_mode) ? E('span', {
+					'style': 'display:inline-block;padding:3px 10px;border-radius:999px;font-weight:700;font-size:12px;color:#0ea5e9;background:rgba(14,165,233,0.16);border:1px solid rgba(56,189,248,0.48);'
+				}, [ '高铁模式' ]) : '',
 				E('span', { 'style': 'font-weight:600;' }, [
 					'频段 ' + (st.airplane_mode ? '--' : (m.band || '--')) + (!st.airplane_mode && m.bandwidth_mhz ? ' (' + m.bandwidth_mhz + ' MHz)' : '') +
 					' · PCI ' + (!st.airplane_mode && m.pci != null ? m.pci : '--')

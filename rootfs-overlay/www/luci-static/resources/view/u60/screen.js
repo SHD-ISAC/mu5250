@@ -293,8 +293,16 @@ return view.extend({
 			unit_mb_s: document.getElementById('u60-scr-unit').value === '1',
 			pin: pinVal
 		};
-		return fs.exec('/usr/bin/u60-ctl', [ 'screen-set', JSON.stringify(req) ]).then(function() {
+		return fs.exec('/usr/bin/u60-ctl', [ 'screen-set', JSON.stringify(req) ]).then(function(res) {
+			var out = {};
+			try { out = JSON.parse((res && res.stdout) || '{}'); } catch (e) {}
+			if (!res || res.code !== 0 || !out.ok) {
+				toastInfo('保存屏幕设置失败：' + ((out && out.error) || (res && res.stderr && res.stderr.trim()) || '执行异常'), 'warning');
+				return;
+			}
 			toastInfo(silentMsg || '机身屏幕与锁屏设置已保存生效');
+		}).catch(function(err) {
+			toastInfo('保存屏幕设置失败：' + ((err && err.message) || err), 'warning');
 		});
 	},
 
@@ -1008,10 +1016,18 @@ return view.extend({
 
 	applyThemeIdx: function(idx, label) {
 		var self = this;
-		return fs.exec('/usr/bin/u60-ctl', [ 'screen-set', JSON.stringify({ theme: idx }) ]).then(function() {
+		return fs.exec('/usr/bin/u60-ctl', [ 'screen-set', JSON.stringify({ theme: idx }) ]).then(function(res) {
+			var out = {};
+			try { out = JSON.parse((res && res.stdout) || '{}'); } catch (e) {}
+			if (!res || res.code !== 0 || !out.ok) {
+				toastInfo('切换屏幕主题失败：' + ((out && out.error) || '执行异常'), 'warning');
+				return;
+			}
 			self._activeTheme = idx;
 			self.refreshGalleryDom();
 			toastInfo('已切换机身小屏幕主题为「' + label + '」');
+		}).catch(function(err) {
+			toastInfo('切换屏幕主题失败：' + ((err && err.message) || err), 'warning');
 		});
 	},
 
@@ -1421,7 +1437,7 @@ return view.extend({
 			E('div', { 'class': 'cbi-section', 'style': 'padding:20px;display:flex;flex-direction:column;gap:14px;' }, [
 				E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;' }, [
 					E('div', {}, [
-						E('h3', { 'style': 'margin:0;' }, [ '小屏幕主题库（一键更换）' ]),
+						E('h3', { 'style': 'margin:0;padding:0;background:transparent;border:none;border-radius:0;box-shadow:none;' }, [ '小屏幕主题库（一键更换）' ]),
 						E('p', { 'style': 'margin:4px 0 0 0;font-size:12px;opacity:0.75;' }, [
 							'点击任意主题缩略图或「立即应用」，机身 320×480 触控屏与锁屏界面将在毫秒级实时切换生效（同步出现在机身「设置 → 屏幕与外观」列表中）。'
 						])
@@ -1449,7 +1465,7 @@ return view.extend({
 			E('div', { 'id': 'u60-theme-studio-sec', 'class': 'cbi-section', 'style': 'padding:20px;display:flex;flex-direction:column;gap:16px;' }, [
 				E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;' }, [
 					E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
-						E('h3', { 'style': 'margin:0;' }, [ '小屏幕主题制作工作台' ]),
+						E('h3', { 'style': 'margin:0;padding:0;background:transparent;border:none;border-radius:0;box-shadow:none;' }, [ '小屏幕主题制作工作台' ]),
 						E('span', {
 							'id': 'ct-edit-mode-badge',
 							'style': 'font-size:12px;padding:3px 10px;border-radius:999px;font-weight:600;background:rgba(59,130,246,0.14);color:#2563eb;'
@@ -1755,7 +1771,7 @@ return view.extend({
 
 			/* 3. Hardware Screen Settings */
 			E('div', { 'class': 'cbi-section', 'style': 'padding:20px;display:flex;flex-direction:column;gap:14px;' }, [
-				E('h3', { 'style': 'margin:0;' }, [ '机身触控屏常规设置 (320×480)' ]),
+				E('h3', { 'style': 'margin:0;padding:0;background:transparent;border:none;border-radius:0;box-shadow:none;' }, [ '机身触控屏常规设置 (320×480)' ]),
 				E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit, minmax(210px, 1fr));gap:16px;' }, [
 					E('div', {}, [
 						E('label', { 'style': 'display:block;font-size:12px;font-weight:700;margin-bottom:6px;' }, [
@@ -1871,7 +1887,7 @@ return view.extend({
 				'style': 'padding:20px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:20px;'
 			}, [
 				E('div', { 'style': 'flex:1;min-width:260px;display:flex;flex-direction:column;gap:8px;' }, [
-					E('h3', { 'style': 'margin:0;' }, [ '移动端 Web 控制台 (/u60/)' ]),
+					E('h3', { 'style': 'margin:0;padding:0;background:transparent;border:none;border-radius:0;box-shadow:none;' }, [ '移动端 Web 控制台 (/u60/)' ]),
 					E('p', { 'style': 'margin:0;font-size:13px;opacity:0.82;line-height:1.6;' }, [
 						'适配手机浏览器与 PWA 主屏幕全屏模式的随身控制台。支持实时流量与射频指标、邻区扫描与锁小区、Wi-Fi 7 频段与扫码分享、语音通话与留言收听、短信收发回复以及机身屏幕主题切换。'
 					]),

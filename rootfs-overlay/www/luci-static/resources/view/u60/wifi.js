@@ -118,7 +118,7 @@ return view.extend({
 	buildClientsTable: function(clients) {
 		clients = clients || [];
 		var wrap = E('div', {}, [
-			E('h3', { 'style': 'margin-top:0;' }, [ '当前已连接有线与无线终端 (' + clients.length + ' 台)' ])
+			E('h3', { 'style': 'margin-top:0;padding:0;background:transparent;border:none;border-radius:0;box-shadow:none;' }, [ '当前已连接有线与无线终端 (' + clients.length + ' 台)' ])
 		]);
 		var cliTbl = E('table', { 'class': 'table' }, [
 			E('tr', { 'class': 'tr table-titles' }, [
@@ -252,7 +252,7 @@ return view.extend({
 		}, [
 			E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;' }, [
 				E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
-					E('h3', { 'style': 'margin:0;' }, [ title ]),
+					E('h3', { 'style': 'margin:0;padding:0;background:transparent;border:none;border-radius:0;box-shadow:none;' }, [ title ]),
 					E('span', {
 						'id': 'u60-wf-badge-' + bandKey,
 						'style': 'padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;background:' + bInfo.bg + ';color:' + bInfo.fg + ';'
@@ -266,6 +266,7 @@ return view.extend({
 					E('input', {
 						'type': 'checkbox',
 						'id': 'u60-wf-en-' + bandKey,
+						'style': 'width:16px;height:16px;min-height:0;margin:0;padding:0;position:static;top:auto;right:auto;',
 						'checked': r.enabled ? '' : null,
 						'change': function(ev) {
 							var cb = ev.target;
@@ -617,8 +618,10 @@ return view.extend({
 					var e6 = document.getElementById('u60-wf-en-6g').checked;
 					var prefer = (e5 && e6) ? '5g_6g' : ((e2 && e6) ? '2g_6g' : '2g_5g');
 
+					var ccEl = document.getElementById('u60-wf-country');
+					if (e6 && ccEl && ccEl.value === 'CN') ccEl.value = 'US';
 					var payload = {
-						country_code: document.getElementById('u60-wf-country').value,
+						country_code: ccEl ? ccEl.value : 'US',
 						prefer_pair: prefer,
 						idle_off_min: Number(document.getElementById('u60-wf-idle-min').value),
 						radios: {}
@@ -628,8 +631,11 @@ return view.extend({
 						var ssid = document.getElementById('u60-wf-ssid-' + b).value.trim();
 						var key  = document.getElementById('u60-wf-key-' + b).value;
 						var enc  = document.getElementById('u60-wf-enc-' + b).value;
-						if (!ssid || ssid.length > 32) {
-							ui.addNotification(null, E('p', bandShortName(b) + ' 频段 SSID 长度需为 1–32 个字符'), 'warning');
+						var ssidBytes = (typeof TextEncoder === 'function')
+							? new TextEncoder().encode(ssid).length
+							: unescape(encodeURIComponent(ssid)).length;
+						if (!ssid || ssidBytes > 32) {
+							ui.addNotification(null, E('p', bandShortName(b) + ' 频段 SSID 长度需为 1–32 UTF-8 字节'), 'warning');
 							return;
 						}
 						if (enc !== 'none' && key.length < 8) {
@@ -679,7 +685,17 @@ return view.extend({
 		]);
 		root.appendChild(cliSec);
 
+		var pollTick = 0;
 		poll.add(function() {
+			pollTick++;
+			if (pollTick % 15 === 0) {
+				return fs.exec('/usr/sbin/u60-wifi-mgr', [ 'status' ]).then(function(res) {
+					try {
+						var d = JSON.parse((res && res.stdout) || '{}');
+						if (d && d.ok) self.refreshLiveUi(d);
+					} catch (e) {}
+				});
+			}
 			return L.resolveDefault(fs.read('/tmp/u60-state.json'), '{}').then(function(raw) {
 				try {
 					var st = JSON.parse(raw || '{}');

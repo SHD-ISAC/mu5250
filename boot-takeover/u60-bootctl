@@ -22,7 +22,18 @@ show_status() {
 	fails="$(cat "$FAIL_FILE" 2>/dev/null || echo 0)"
 	last_st="$(cat "$STATUS_FILE" 2>/dev/null || echo none)"
 	last_rsn="$(cat "$REASON_FILE" 2>/dev/null || echo none)"
+	last_rb="$(cat "$STATE_DIR/last_rollback_reason" 2>/dev/null || echo none)"
 	cur_link="$(readlink "$CUSTOM_BASE/current" 2>/dev/null || echo none)"
+	prev_rf="$(cat "$STATE_DIR/previous_rootfs" 2>/dev/null || :)"
+	if [ -n "$prev_rf" ]; then
+		if [ -x "$prev_rf/sbin/procd" ]; then
+			prev_info="$prev_rf (ready)"
+		else
+			prev_info="$prev_rf (missing)"
+		fi
+	else
+		prev_info="none"
+	fi
 	disabled="no"
 	[ -f "$CUSTOM_BASE/DISABLE" ] && disabled="yes"
 
@@ -32,7 +43,10 @@ show_status() {
 	printf 'boot_fail_count=%s\n' "$fails"
 	printf 'last_boot_status=%s\n' "$last_st"
 	printf 'last_fallback_reason=%s\n' "$last_rsn"
+	printf 'last_rollback_reason=%s\n' "$last_rb"
+	[ -s "$STATE_DIR/last_rollback_report.log" ] && printf 'last_rollback_report=%s\n' "$STATE_DIR/last_rollback_report.log"
 	printf 'current_rootfs=%s\n' "$cur_link"
+	printf 'previous_rootfs=%s\n' "$prev_info"
 }
 
 case "$cmd" in
@@ -93,9 +107,13 @@ case "$cmd" in
 			"$CUSTOM_BASE/current/lib/ld-musl-aarch64.so.1" --library-path "$CUSTOM_BASE/current/usr/lib:$CUSTOM_BASE/current/lib" \
 				"$CUSTOM_BASE/current/usr/sbin/u60-nas-ctl" reset-all >/dev/null 2>&1 || :
 		fi
-		# Ensure underlying Stock /etc/misc/wifi/WCNSS_qcom_cfg.ini (if not currently bind-mounted) has factory gIPAConfig=0x46d
+		# Ensure underlying Stock /etc/misc/wifi/WCNSS_qcom_cfg.ini (if not currently bind-mounted) has factory gIPAConfig=0x46d across A/B slots
 		if [ -s "$STATE_DIR/WCNSS_qcom_cfg.ini.stock" ]; then
-			for _wini in /zteoverlay/etc-upper_a/misc/wifi/WCNSS_qcom_cfg.ini /proc/1/root/zteoverlay/etc-upper_a/misc/wifi/WCNSS_qcom_cfg.ini; do
+			for _wini in \
+				/zteoverlay/etc-upper_a/misc/wifi/WCNSS_qcom_cfg.ini \
+				/zteoverlay/etc-upper_b/misc/wifi/WCNSS_qcom_cfg.ini \
+				/proc/1/root/zteoverlay/etc-upper_a/misc/wifi/WCNSS_qcom_cfg.ini \
+				/proc/1/root/zteoverlay/etc-upper_b/misc/wifi/WCNSS_qcom_cfg.ini; do
 				if [ -f "$_wini" ] && grep -q '^gIPAConfig=0$' "$_wini" 2>/dev/null; then
 					cp -f "$STATE_DIR/WCNSS_qcom_cfg.ini.stock" "$_wini" 2>/dev/null || :
 					chmod 0644 "$_wini" 2>/dev/null || :
@@ -104,6 +122,36 @@ case "$cmd" in
 		fi
 		sync
 		echo "Set next boot to Stock B31 firmware (restored MBB Thin_UI=1 & cleared cell locks)."
+		show_status
+		;;
+	rollback)
+		prev_rf="$(cat "$STATE_DIR/previous_rootfs" 2>/dev/null || :)"
+		cur_rf="$(readlink "$CUSTOM_BASE/current" 2>/dev/null || :)"
+		case "$prev_rf" in
+			"$CUSTOM_BASE/versions/"*) ;;
+			*)
+				echo "Error: no valid rollback rootfs recorded in $STATE_DIR/previous_rootfs." >&2
+				exit 1
+				;;
+		esac
+		if [ "$prev_rf" = "$cur_rf" ]; then
+			echo "Error: previous_rootfs ($prev_rf) is already the active current_rootfs." >&2
+			exit 1
+		fi
+		if [ ! -x "$prev_rf/sbin/procd" ]; then
+			echo "Error: rollback rootfs $prev_rf is missing or incomplete (sbin/procd not executable)." >&2
+			exit 1
+		fi
+		ln -sfn "$prev_rf" "$CUSTOM_BASE/current"
+		if [ -n "$cur_rf" ] && [ -x "$cur_rf/sbin/procd" ]; then
+			echo "$cur_rf" > "$STATE_DIR/previous_rootfs"
+		else
+			rm -f "$STATE_DIR/previous_rootfs"
+		fi
+		rm -f "$STATE_DIR/rollback_on_fail" "$STATE_DIR/cleanup_old_rootfs"
+		echo "0" > "$FAIL_FILE"
+		sync
+		echo "Rolled back $CUSTOM_BASE/current -> $prev_rf (reboot to activate)."
 		show_status
 		;;
 	uninstall-hook)
@@ -118,7 +166,7 @@ case "$cmd" in
 		fi
 		;;
 	*)
-		echo "Usage: $0 {status|once|persistent|stock|uninstall-hook}" >&2
+		echo "Usage: $0 {status|once|persistent|stock|rollback|uninstall-hook}" >&2
 		exit 2
 		;;
 esac

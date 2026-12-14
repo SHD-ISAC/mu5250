@@ -11,8 +11,9 @@ var NR_BANDS  = [ 1, 3, 5, 8, 20, 28, 38, 40, 41, 77, 78, 79 ];
 /* Use <div> / <span> instead of <button> or <h3> on custom cards & pills
  * so Argon Theme's global `button { height: ... }` and `.cbi-map h3` rules never clip or distort layout. */
 var LOCKS_CSS = [
-	'.u60-lk-body { display:flex; flex-direction:column; gap:16px; }',
-	'.u60-lk-hero { padding:18px 22px; border-radius:14px; background:linear-gradient(135deg, rgba(79,70,229,0.13), rgba(14,165,233,0.10)); border:1px solid rgba(99,102,241,0.26); display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:14px; }',
+	'.u60-lk-body { --lk-hero-bg:var(--surface-raised, var(--surface-color, #ffffff)); display:flex; flex-direction:column; gap:16px; }',
+	'[data-darkmode="true"] .u60-lk-body { --lk-hero-bg:var(--surface-raised, var(--surface-color, #1e293b)); }',
+	'.u60-lk-hero { padding:18px 22px; border-radius:14px; background-color:var(--lk-hero-bg); background-image:linear-gradient(135deg, rgba(79,70,229,0.13), rgba(14,165,233,0.10)); border:1px solid rgba(99,102,241,0.26); box-shadow:var(--section-shadow, 0 4px 12px rgba(15,23,42,0.04)); display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:14px; }',
 	'.u60-lk-sec { margin:0 !important; padding:20px 22px !important; border-radius:14px !important; display:flex; flex-direction:column; gap:14px; }',
 	'.u60-lk-sec-hdr { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding-bottom:10px; border-bottom:1px solid rgba(148,163,184,0.18); }',
 	'.u60-lk-sec-title { font-size:16px; font-weight:700; line-height:1.35; display:flex; align-items:center; gap:8px; }',
@@ -41,6 +42,22 @@ var LOCKS_CSS = [
 	'.u60-lock-alert { padding:10px 14px; border-radius:10px; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.42); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:13px; }'
 ].join('\n');
 
+function normPdpType(v) {
+	var s = String(v || 'IPV4V6').trim().toUpperCase();
+	if (s === 'IPV4' || s === 'IP') return 'IP';
+	if (s === 'IPV6') return 'IPV6';
+	if (s === 'ETHERNET' || s === 'ETH') return 'Ethernet';
+	return 'IPV4V6';
+}
+
+function pdpLabelZh(v) {
+	var p = normPdpType(v);
+	if (p === 'IP') return '仅 IPv4';
+	if (p === 'IPV6') return '仅 IPv6';
+	if (p === 'Ethernet') return 'Ethernet (二层以太网)';
+	return 'IPv4/IPv6 双栈';
+}
+
 function toastInfo(msg) {
 	try {
 		var note = ui.addNotification(null, E('p', msg), 'info');
@@ -53,18 +70,57 @@ function toastInfo(msg) {
 	}
 }
 
-function parseBandNums(str, prefixRegex) {
+function parseBandNums(str) {
 	var set = {};
 	if (!str) return set;
-	str.split(/[,\s]+/).forEach(function(tok) {
-		var m = tok.match(prefixRegex);
-		if (m) set[Number(m[1])] = true;
-		else if (/^\d+$/.test(tok)) set[Number(tok)] = true;
-	});
-	str.split(/[^0-9]+/).forEach(function(n) {
-		if (n) set[Number(n)] = true;
+	String(str).split(/[,;\s]+/).forEach(function(tok) {
+		var s = tok.trim();
+		if (!s) return;
+		var m = s.match(/(?:^(?:eutran|nr5g(?:-band)?|band)[-_]?|^[bBnN])?(\d+)$/i);
+		if (m && Number(m[1]) > 0)
+			set[Number(m[1])] = true;
 	});
 	return set;
+}
+
+function bandMapToCsv(map) {
+	return Object.keys(map)
+		.map(function(k) { return Number(k); })
+		.filter(function(n) { return n > 0 && !!map[n]; })
+		.sort(function(a, b) { return a - b; })
+		.join(',');
+}
+
+function bandMapsEqual(a, b) {
+	return bandMapToCsv(a || {}) === bandMapToCsv(b || {});
+}
+
+function parseExecJson(res, fallbackErr) {
+	if (!res || res.code !== 0) {
+		var errOut = (res && (res.stderr || res.stdout)) ? String(res.stderr || res.stdout).trim() : '';
+		var parsedErr = null;
+		try { parsedErr = JSON.parse((res && res.stdout) || ''); } catch (e) {}
+		throw new Error((parsedErr && parsedErr.error) || errOut || fallbackErr || '命令执行失败');
+	}
+	var raw = String((res && res.stdout) || '').trim();
+	if (!raw)
+		throw new Error(fallbackErr || '未收到后端确认响应');
+	var j = null;
+	try { j = JSON.parse(raw); } catch (e) {
+		throw new Error(fallbackErr || '后端返回格式异常');
+	}
+	if (!j || typeof j !== 'object' || j.ok !== true)
+		throw new Error((j && j.error) || fallbackErr || '操作未获基带确认');
+	var subFails = [];
+	if (j.lte != null && (!j.lte || j.lte.ok !== true))
+		subFails.push('LTE 解锁未确认' + (j.lte && j.lte.error ? ' (' + j.lte.error + ')' : ''));
+	if (j.nr != null && (!j.nr || j.nr.ok !== true))
+		subFails.push('5G NR 解锁未确认' + (j.nr && j.nr.error ? ' (' + j.nr.error + ')' : ''));
+	if (j.bands != null && (!j.bands || j.bands.ok !== true))
+		subFails.push('默认频段恢复未确认' + (j.bands && j.bands.error ? ' (' + j.bands.error + ')' : ''));
+	if (subFails.length > 0)
+		throw new Error(subFails.join('；'));
+	return j;
 }
 
 function parseCampedBands(m) {
@@ -187,7 +243,7 @@ return view.extend({
 				var job = found.selection || {}, slot = currentSlot();
 				var busy = !!(pending || found.scanning || job.selecting || found.confirming);
 				var serving = found.serving;
-				var reportKey = [ job.ts, serving && serving.plmn ].join('/');
+				var reportKey = [ job.ts, serving && serving.plmn, found.selection_mode ].join('/');
 				self.operatorServing = serving || null;
 				self.operatorChecking = !!(job.selecting || found.confirming);
 				var heroName = document.getElementById('u60-lk-serving-name');
@@ -242,10 +298,13 @@ return view.extend({
 						: '扫描完成，未发现可用的运营商网络。';
 				}
 
-				var modem = (self.lastState || {}).modem || {};
-				var manual = modem.net_sel_mode === 'manual' || (job.ok && job.mode === 'manual' && !job.selecting);
+				var selectionMode = found.selection_mode;
+				var modeLabel = selectionMode === 'manual' ? '手动锁网' :
+					(selectionMode === 'auto' ? '自动选网' : '等待基带回报选网模式');
+				if (!busy && job.ok && job.mode === 'manual' && selectionMode === 'auto')
+					statusEl.textContent = '当前基带已恢复为自动选网模式。';
 				var regTxt = serving ? [ serving.name, serving.plmn ].filter(Boolean).join(' · ') : '';
-				stateEl.textContent = (manual ? '手动锁网' : '自动选网') + ' · ' +
+				stateEl.textContent = modeLabel + ' · ' +
 					(regTxt ? ('当前驻留：' + regTxt) : (busy ? '正在确认驻网…' : '暂未驻留'));
 				syncControls(busy);
 			}).catch(function() {
@@ -376,14 +435,17 @@ return view.extend({
 								'class': 'btn cbi-button-action important',
 								'click': function() {
 									ui.hideModal();
-									toastInfo('正在恢复默认全频段并解除全部小区锁定...');
-									return fs.exec('/usr/bin/u60-ctl', [ 'reset-locks' ]).then(function() {
-										toastInfo('已恢复默认全频段并解除全部小区锁定，正在刷新驻留状态...');
+									toastInfo('正在发送恢复默认全频段与解除小区锁定指令...');
+									return fs.exec('/usr/bin/u60-ctl', [ 'reset-locks' ]).then(function(res) {
+										parseExecJson(res, '恢复默认全频段或解除小区锁定失败');
+										toastInfo('已受理恢复默认全频段与解锁指令，正在刷新驻留状态...');
 										window.setTimeout(function() {
 											fs.exec('/usr/bin/u60-ctl', [ 'refresh' ]).finally(function() {
 												self.refreshAllFromState(true);
 											});
 										}, 3500);
+									}).catch(function(err) {
+										ui.addNotification(null, E('p', '恢复默认配置失败：' + (err && err.message ? err.message : err)), 'warning');
 									});
 								}
 							}, [ '确认恢复' ])
@@ -542,17 +604,18 @@ return view.extend({
 			E('button', {
 				'type': 'button',
 				'class': 'cbi-button cbi-button-reset',
-				'click': function() { self.doUnlockCell(cl); }
+				'click': function() { return self.doUnlockCell(cl); }
 			}, [ '立即解除锁定' ])
 		]);
 	},
 
 	doUnlockCell: function(cl) {
 		var self = this;
-		toastInfo('正在解除物理小区锁定并恢复原网络制式...');
+		toastInfo('正在发送解除物理小区锁定指令...');
 		var waitMs = (cl && cl.lte_locked) ? 4500 : 2500;
-		return fs.exec('/usr/bin/u60-ctl', [ 'unlock-cell' ]).then(function() {
-			toastInfo('已解除 LTE 与 5G NR 小区锁定，正在刷新驻留状态...');
+		return fs.exec('/usr/bin/u60-ctl', [ 'unlock-cell' ]).then(function(res) {
+			parseExecJson(res, '解除物理小区锁定未获确认');
+			toastInfo('已受理解除小区锁定指令，正在等待基带刷新驻留状态...');
 			window.setTimeout(function() {
 				fs.exec('/usr/bin/u60-ctl', [ 'refresh' ]).finally(function() {
 					self.refreshAllFromState(true);
@@ -635,9 +698,8 @@ return view.extend({
 
 		var apnLiveEl = document.getElementById('u60-apn-live-meta');
 		if (apnLiveEl) {
-			var curPdp = (m.cfg_pdp || st.cfg_pdp || 'IPV4V6').toUpperCase();
-			var pdpZh = (curPdp === 'IP' || curPdp === 'IPV4') ? '仅 IPv4' : ((curPdp === 'IPV6') ? '仅 IPv6' : 'IPv4/IPv6 双栈');
-			apnLiveEl.textContent = (m.data_apn || m.dnn || '自动默认') + ' · ' + pdpZh;
+			var curPdp = normPdpType(m.cfg_pdp || st.cfg_pdp || 'IPV4V6');
+			apnLiveEl.textContent = (m.data_apn || m.dnn || '自动默认') + ' · ' + pdpLabelZh(curPdp);
 		}
 
 		var lockBanner = document.getElementById('u60-lk-cell-banner');
@@ -654,16 +716,21 @@ return view.extend({
 			self.updateLiveRegions(st);
 			if (syncBandSelection) {
 				var m = st.modem || {};
-				var activeLte = parseBandNums(m.lte_bands || '', /eutran-(\d+)/i);
-				var activeSa  = parseBandNums(m.nr_sa_bands || '', /band\s*(\d+)|nr5g-(\d+)|(\d+)/i);
+				var activeLte = parseBandNums(m.lte_bands || '');
+				var activeSa  = parseBandNums(m.nr_sa_bands || '');
+				var activeNsa = parseBandNums(m.nr_nsa_bands || '');
+				self.bandBaseline = { lte: activeLte, sa: activeSa, nsa: activeNsa };
+				self.nrPresetApplied = false;
+				var hasLteBase = Object.keys(activeLte).length > 0;
+				var hasSaBase  = Object.keys(activeSa).length > 0;
 				document.querySelectorAll('.u60-nr-pill').forEach(function(el) {
 					var b = Number(el.getAttribute('data-band'));
-					var on = Object.keys(activeSa).length === 0 ? true : !!activeSa[b];
+					var on = hasSaBase ? !!activeSa[b] : false;
 					el.classList.toggle('is-on', on);
 				});
 				document.querySelectorAll('.u60-lte-pill').forEach(function(el) {
 					var b = Number(el.getAttribute('data-band'));
-					var on = Object.keys(activeLte).length === 0 ? true : !!activeLte[b];
+					var on = hasLteBase ? !!activeLte[b] : false;
 					el.classList.toggle('is-on', on);
 				});
 			}
@@ -681,8 +748,11 @@ return view.extend({
 		var curMode = m.mode_pref || 'auto';
 		var hasIntSim = !!(m.has_internal_sim || st.has_internal_sim);
 
-		var activeLte = parseBandNums(m.lte_bands || '', /eutran-(\d+)/i);
-		var activeSa  = parseBandNums(m.nr_sa_bands || '', /band\s*(\d+)|nr5g-(\d+)|(\d+)/i);
+		var activeLte = parseBandNums(m.lte_bands || '');
+		var activeSa  = parseBandNums(m.nr_sa_bands || '');
+		var activeNsa = parseBandNums(m.nr_nsa_bands || '');
+		this.bandBaseline = { lte: activeLte, sa: activeSa, nsa: activeNsa };
+		this.nrPresetApplied = false;
 		var camped    = parseCampedBands(m);
 
 		var body = E('div', { 'class': 'u60-lk-body' }, [
@@ -730,9 +800,14 @@ return view.extend({
 				'data-mode': item[0],
 				'click': function() {
 					toastInfo('正在切换网络制式：' + item[1] + '...');
-					return fs.exec('/usr/bin/u60-ctl', [ 'set-mode', item[0] ]).then(function() {
+					return fs.exec('/usr/bin/u60-ctl', [ 'set-mode', item[0] ]).then(function(res) {
+						var reply = JSON.parse((res && res.stdout) || '{}');
+						if (!res || res.code !== 0 || !reply.ok)
+							throw new Error(reply.error || '基带未接受制式设置');
 						toastInfo('网络制式已更新为 ' + item[1]);
 						window.setTimeout(function() { self.refreshAllFromState(false); }, 1200);
+					}).catch(function(err) {
+						ui.addNotification(null, E('p', '网络制式设置失败：' + (err && err.message ? err.message : err)), 'warning');
 					});
 				}
 			}, [
@@ -750,16 +825,14 @@ return view.extend({
 		body.appendChild(modeSec);
 		body.appendChild(this.buildOperatorSection());
 
-		// 1.5 APN Access Point & PDP IP Protocol Stack
+		// 1.5 APN Access Point & PDP / PDU Bearer Protocol Stack
 		var initApnMode = (apnCfg.mode || m.apn_mode || st.apn_mode || 'auto') === 'manual' ? 'manual' : 'auto';
 		var initApnVal  = String(apnCfg.apn != null ? apnCfg.apn : (m.cfg_apn || st.cfg_apn || ''));
-		var initPdpVal  = String(apnCfg.pdp_type || m.cfg_pdp || st.cfg_pdp || 'IPV4V6').toUpperCase();
-		if (initPdpVal === 'IPV4') initPdpVal = 'IP';
-		if (initPdpVal !== 'IP' && initPdpVal !== 'IPV6' && initPdpVal !== 'IPV4V6') initPdpVal = 'IPV4V6';
+		var initPdpVal  = normPdpType(apnCfg.pdp_type || m.cfg_pdp || st.cfg_pdp || 'IPV4V6');
 		var initAuthVal = String(apnCfg.auth || 'NONE').toUpperCase();
 		if (initAuthVal !== 'PAP' && initAuthVal !== 'CHAP' && initAuthVal !== 'BOTH') initAuthVal = 'NONE';
 		var initUserVal = String(apnCfg.username || '');
-		var livePdpZh   = (initPdpVal === 'IP') ? '仅 IPv4' : ((initPdpVal === 'IPV6') ? '仅 IPv6' : 'IPv4/IPv6 双栈');
+		var livePdpZh   = pdpLabelZh(initPdpVal);
 
 		var apnPresets = [
 			[ '',      '自动默认 (随卡匹配)' ],
@@ -828,9 +901,11 @@ return view.extend({
 						passEl.value = '';
 						passEl.placeholder = self.apnHasPassword ? '已保存密码（留空保持不变）' : '无密码可留空';
 					}
-					var pdpTxt = (j.pdp_type === 'IP') ? '仅 IPv4' : ((j.pdp_type === 'IPV6') ? '仅 IPv6' : 'IPv4/IPv6 双栈');
+					var pdpTxt = pdpLabelZh(j.pdp_type);
 					var apnTxt = (j.mode === 'manual' && j.apn) ? j.apn : '自动默认';
-					if (j.apply === 'unchanged') {
+					if (j.profile_sync === 'session_only' && j.mode === 'manual' && j.pdp_type !== 'Ethernet') {
+						toastInfo('已保存拨号 APN；未确认可安全写入的默认数据配置，未修改基带 CID。');
+					} else if (j.apply === 'unchanged') {
 						toastInfo('APN 与承载配置未变更，保持当前连接无需重拨');
 					} else if (j.apply === 'deferred') {
 						toastInfo('APN [' + apnTxt + '] 已保存，将在恢复移动数据后自动应用');
@@ -891,15 +966,16 @@ return view.extend({
 					})
 				]),
 				E('div', {}, [
-					E('label', { 'style': 'display:block;font-size:12px;margin-bottom:6px;font-weight:600;' }, [ 'PDP 承载协议 (IP 栈)' ]),
+					E('label', { 'style': 'display:block;font-size:12px;margin-bottom:6px;font-weight:600;' }, [ 'PDP 承载协议栈' ]),
 					E('select', {
 						'id': 'u60-apn-pdp',
 						'class': 'cbi-input-select',
 						'style': 'width:100%;'
 					}, [
-						E('option', { 'value': 'IPV4V6', 'selected': initPdpVal === 'IPV4V6' ? '' : null }, [ 'IPv4 / IPv6 双栈 (推荐)' ]),
-						E('option', { 'value': 'IP',     'selected': initPdpVal === 'IP'     ? '' : null }, [ '仅 IPv4 (单栈)' ]),
-						E('option', { 'value': 'IPV6',   'selected': initPdpVal === 'IPV6'   ? '' : null }, [ '仅 IPv6 (单栈)' ])
+						E('option', { 'value': 'IPV4V6',   'selected': initPdpVal === 'IPV4V6'   ? '' : null }, [ 'IPv4 / IPv6 双栈 (推荐)' ]),
+						E('option', { 'value': 'IP',       'selected': initPdpVal === 'IP'       ? '' : null }, [ '仅 IPv4 (单栈)' ]),
+						E('option', { 'value': 'IPV6',     'selected': initPdpVal === 'IPV6'     ? '' : null }, [ '仅 IPv6 (单栈)' ]),
+						E('option', { 'value': 'Ethernet', 'selected': initPdpVal === 'Ethernet' ? '' : null }, [ 'Ethernet (5G 二层以太网承载)' ])
 					])
 				]),
 				E('div', {}, [
@@ -998,7 +1074,7 @@ return view.extend({
 				}, [ '恢复默认自动双栈' ])
 			]),
 			E('p', { 'class': 'u60-lk-sub' }, [
-				'修改 APN 或 PDP 承载协议后，蜂窝数据会话将自动重拨生效；即使保持「自动默认 APN」，也可单独将承载协议切换为仅 IPv4 或仅 IPv6。'
+				'修改 APN 或 PDP 承载协议栈后，蜂窝数据会话将自动重拨生效；支持 IPv4/IPv6 双栈、单栈以及 3GPP 5G SA 二层 Ethernet PDU 会话承载 (rmnet_eth0)。'
 			])
 		]);
 		body.appendChild(apnSec);
@@ -1006,8 +1082,9 @@ return view.extend({
 		// 2. Interactive Band Lock
 		var makeBandPills = function(bands, prefix, activeMap, campedMap, clsName) {
 			var box = E('div', { 'class': 'u60-band-group' });
+			var hasBase = Object.keys(activeMap).length > 0;
 			bands.forEach(function(b) {
-				var isOn = Object.keys(activeMap).length === 0 ? true : !!activeMap[b];
+				var isOn = hasBase ? !!activeMap[b] : false;
 				var isCamp = !!campedMap[b];
 				var pill = E('span', {
 					'role': 'checkbox',
@@ -1027,6 +1104,10 @@ return view.extend({
 			return box;
 		};
 
+		var visLteMap = {}, visNrMap = {};
+		LTE_BANDS.forEach(function(b) { visLteMap[b] = true; });
+		NR_BANDS.forEach(function(b) { visNrMap[b] = true; });
+
 		var bandSec = E('div', { 'class': 'cbi-section u60-lk-sec' }, [
 			E('div', { 'class': 'u60-lk-sec-hdr' }, [
 				E('div', { 'class': 'u60-lk-sec-title' }, [ '4G LTE / 5G NR 频段锁定' ]),
@@ -1038,7 +1119,7 @@ return view.extend({
 					])
 				])
 			]),
-			E('div', { 'style': 'font-weight:700;font-size:13px;' }, [ '5G NR 频段（SA 与 NSA 同步生效）' ]),
+			E('div', { 'style': 'font-weight:700;font-size:13px;' }, [ '5G NR 频段（自动保留未展示频段与独立 NSA 偏好）' ]),
 			makeBandPills(NR_BANDS, 'n', activeSa, camped.nr, 'u60-nr-pill'),
 			E('div', { 'style': 'font-weight:700;font-size:13px;margin-top:4px;' }, [ '4G LTE 频段' ]),
 			makeBandPills(LTE_BANDS, 'B', activeLte, camped.lte, 'u60-lte-pill'),
@@ -1047,24 +1128,96 @@ return view.extend({
 					'type': 'button',
 					'class': 'cbi-button cbi-button-save',
 					'click': function() {
-						var selNr = Array.from(document.querySelectorAll('.u60-nr-pill.is-on')).map(function(el) { return el.getAttribute('data-band'); });
-						var selLte = Array.from(document.querySelectorAll('.u60-lte-pill.is-on')).map(function(el) { return el.getAttribute('data-band'); });
-						if (selNr.length === 0 && selLte.length === 0) {
-							ui.addNotification(null, E('p', '请至少保留一个工作频段'), 'warning');
+						var base = self.bandBaseline || { lte: {}, sa: {}, nsa: {} };
+						var hasLteBase = Object.keys(base.lte || {}).length > 0;
+						var hasSaBase  = Object.keys(base.sa || {}).length > 0;
+						var hasNsaBase = Object.keys(base.nsa || {}).length > 0;
+						if (!hasLteBase && !hasSaBase && !hasNsaBase) {
+							ui.addNotification(null, E('p', '当前尚未读取到基带现有频段掩码，已停止套用以免覆盖原有频段偏好。请等待状态刷新后再试。'), 'warning');
 							return;
 						}
-						var lteArg = selLte.length ? selLte.join(',') : 'keep';
-						var nrArg  = selNr.length ? selNr.join(',') : 'keep';
+
+						var selNrMap = {}, selLteMap = {};
+						document.querySelectorAll('.u60-nr-pill.is-on').forEach(function(el) {
+							var b = Number(el.getAttribute('data-band'));
+							if (b > 0) selNrMap[b] = true;
+						});
+						document.querySelectorAll('.u60-lte-pill.is-on').forEach(function(el) {
+							var b = Number(el.getAttribute('data-band'));
+							if (b > 0) selLteMap[b] = true;
+						});
+
+						var lteVisChanged = hasLteBase && LTE_BANDS.some(function(b) { return !!selLteMap[b] !== !!base.lte[b]; });
+						var nrVisChanged  = hasSaBase  && NR_BANDS.some(function(b) { return !!selNrMap[b] !== !!base.sa[b]; });
+
+						if ((!hasLteBase && Object.keys(selLteMap).length > 0) || (!hasSaBase && Object.keys(selNrMap).length > 0)) {
+							ui.addNotification(null, E('p', '部分频段列表基线缺漏，无法安全合并未展示频段，请刷新页面后再试。'), 'warning');
+							return;
+						}
+
+						if (!lteVisChanged && !nrVisChanged && !self.nrPresetApplied) {
+							toastInfo('频段勾选未发生变更，已保持基带现有 LTE / SA / NSA 频段偏好');
+							return;
+						}
+
+						var nextLteMap = {};
+						Object.keys(base.lte || {}).forEach(function(k) {
+							var b = Number(k);
+							if (b > 0 && !visLteMap[b]) nextLteMap[b] = true;
+						});
+						LTE_BANDS.forEach(function(b) { if (selLteMap[b]) nextLteMap[b] = true; });
+
+						var nextSaMap = {};
+						Object.keys(base.sa || {}).forEach(function(k) {
+							var b = Number(k);
+							if (b > 0 && !visNrMap[b]) nextSaMap[b] = true;
+						});
+						NR_BANDS.forEach(function(b) { if (selNrMap[b]) nextSaMap[b] = true; });
+
+						var nextNsaMap = {};
+						if (hasNsaBase) {
+							Object.keys(base.nsa).forEach(function(k) {
+								var b = Number(k);
+								if (b > 0 && (!visNrMap[b] || !self.nrPresetApplied))
+									nextNsaMap[b] = true;
+							});
+							NR_BANDS.forEach(function(b) {
+								if (self.nrPresetApplied) {
+									if (selNrMap[b]) nextNsaMap[b] = true;
+								} else if (!!selNrMap[b] !== !!base.sa[b]) {
+									if (selNrMap[b]) nextNsaMap[b] = true;
+									else delete nextNsaMap[b];
+								}
+							});
+						}
+
+						var lteArg = (!bandMapsEqual(nextLteMap, base.lte)) ? bandMapToCsv(nextLteMap) : 'keep';
+						var saArg  = (!bandMapsEqual(nextSaMap, base.sa))   ? bandMapToCsv(nextSaMap)  : 'keep';
+						var nsaArg = (hasNsaBase && (nrVisChanged || self.nrPresetApplied) && !bandMapsEqual(nextNsaMap, base.nsa))
+							? bandMapToCsv(nextNsaMap)
+							: 'keep';
+
+						if ((lteArg === '') || (saArg === '') || (nsaArg === '')) {
+							ui.addNotification(null, E('p', '每一类工作制式请至少保留一个可用频段（若只需纯 5G SA 或纯 4G，请在上方切换首选网络制式）'), 'warning');
+							return;
+						}
+						if (lteArg === 'keep' && saArg === 'keep' && nsaArg === 'keep') {
+							toastInfo('频段配置未发生变更，无需写入');
+							return;
+						}
+
 						toastInfo('正在写入 QMI NAS 频段掩码...');
-						return fs.exec('/usr/bin/u60-ctl', [ 'set-bands', lteArg, nrArg, nrArg ]).then(function(res) {
-							var j = {};
-							try { j = JSON.parse((res && res.stdout) || '{}'); } catch (e) {}
-							if (j && j.ok) {
-								toastInfo('频段配置已生效：LTE=[' + lteArg + '] · NR5G=[' + nrArg + ']');
-								window.setTimeout(function() { self.refreshAllFromState(false); }, 1800);
-							} else {
-								ui.addNotification(null, E('p', '频段配置失败：' + ((j && j.error) || (res && res.stdout) || '')), 'warning');
-							}
+						return fs.exec('/usr/bin/u60-ctl', [ 'set-bands', lteArg, saArg, nsaArg ]).then(function(res) {
+							parseExecJson(res, '频段掩码写入失败');
+							if (lteArg !== 'keep') base.lte = nextLteMap;
+							if (saArg !== 'keep')  base.sa  = nextSaMap;
+							if (nsaArg !== 'keep') base.nsa = nextNsaMap;
+							self.bandBaseline = base;
+							self.nrPresetApplied = false;
+							toastInfo('频段配置已生效：LTE=[' + lteArg + '] · SA=[' + saArg + '] · NSA=[' + nsaArg + ']');
+							window.setTimeout(function() { self.refreshAllFromState(true); }, 1800);
+						}).catch(function(err) {
+							ui.addNotification(null, E('p', '频段配置失败：' + (err && err.message ? err.message : err)), 'warning');
 						});
 					}
 				}, [ '应用频段配置' ]),
@@ -1072,6 +1225,7 @@ return view.extend({
 					'type': 'button',
 					'class': 'cbi-button cbi-button-neutral',
 					'click': function() {
+						self.nrPresetApplied = true;
 						document.querySelectorAll('.u60-nr-pill, .u60-lte-pill').forEach(function(el) { el.classList.add('is-on'); });
 					}
 				}, [ '全选常用频段' ]),
@@ -1079,6 +1233,7 @@ return view.extend({
 					'type': 'button',
 					'class': 'cbi-button cbi-button-neutral',
 					'click': function() {
+						self.nrPresetApplied = true;
 						var goldNr = { 1: 1, 28: 1, 41: 1, 78: 1 };
 						var goldLte = { 1: 1, 3: 1, 5: 1, 8: 1 };
 						document.querySelectorAll('.u60-nr-pill').forEach(function(el) {

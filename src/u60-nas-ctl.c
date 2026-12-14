@@ -50,6 +50,8 @@ typedef struct {
     char **argv;
     int exit_code;
     bool scan_retried;
+    unsigned expected_mode_mask;
+    gint64 mode_read_deadline;
 } NasCtx;
 
 static void set_bit512(guint64 m[8], int band) {
@@ -875,6 +877,43 @@ static int run_raw_operator_name(const char *mcc_s, const char *mnc_s) {
     return 0;
 }
 
+static void on_get_mode_ready(GObject *src, GAsyncResult *res, gpointer user_data);
+
+static gboolean read_mode_again(gpointer user_data) {
+    NasCtx *ctx = user_data;
+    qmi_client_nas_get_system_selection_preference(ctx->nas, NULL, 3, NULL, on_get_mode_ready, ctx);
+    return G_SOURCE_REMOVE;
+}
+
+static void on_get_mode_ready(GObject *src, GAsyncResult *res, gpointer user_data) {
+    NasCtx *ctx = user_data;
+    QmiMessageNasGetSystemSelectionPreferenceOutput *out =
+        qmi_client_nas_get_system_selection_preference_finish(QMI_CLIENT_NAS(src), res, NULL);
+    QmiNasRatModePreference mask;
+    QmiNasNetworkSelectionPreference selection;
+    bool ok = out && qmi_message_nas_get_system_selection_preference_output_get_result(out, NULL) &&
+        qmi_message_nas_get_system_selection_preference_output_get_mode_preference(out, &mask, NULL) &&
+        qmi_message_nas_get_system_selection_preference_output_get_network_selection_preference(out, &selection, NULL);
+    if (ok) {
+        bool matched = !ctx->expected_mode_mask || ctx->expected_mode_mask == (unsigned)mask;
+        if (!matched && g_get_monotonic_time() < ctx->mode_read_deadline) {
+            qmi_message_nas_get_system_selection_preference_output_unref(out);
+            g_timeout_add(350, read_mode_again, ctx);
+            return;
+        }
+        printf("{\"ok\":%s,\"mode_mask\":%u,\"selection\":\"%s\"%s}\n",
+               matched ? "true" : "false", (unsigned)mask,
+               selection == QMI_NAS_NETWORK_SELECTION_PREFERENCE_MANUAL ? "manual" :
+               selection == QMI_NAS_NETWORK_SELECTION_PREFERENCE_AUTOMATIC ? "auto" : "unknown",
+               matched ? "" : ",\"error\":\"rat_readback_mismatch\"");
+        ok = matched;
+    } else {
+        puts("{\"ok\":false,\"error\":\"nas_readback_failed\"}");
+    }
+    if (out) qmi_message_nas_get_system_selection_preference_output_unref(out);
+    finish(ctx, ok ? 0 : 1);
+}
+
 static void on_set_pref_ready(GObject *src, GAsyncResult *res, gpointer user_data) {
     NasCtx *ctx = user_data;
     GError *err = NULL;
@@ -890,6 +929,11 @@ static void on_set_pref_ready(GObject *src, GAsyncResult *res, gpointer user_dat
         return;
     }
     qmi_message_nas_set_system_selection_preference_output_unref(out);
+    if (ctx->expected_mode_mask) {
+        ctx->mode_read_deadline = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
+        read_mode_again(ctx);
+        return;
+    }
     printf("{\"ok\":true}\n");
     finish(ctx, 0);
 }
@@ -1169,8 +1213,31 @@ static void on_scan_ready(GObject *src, GAsyncResult *res, gpointer user_data) {
     finish(ctx, 0);
 }
 
+static bool set_selection(QmiMessageNasSetSystemSelectionPreferenceInput *in,
+                          int argc, char **args) {
+    if (argc == 1 && (!strcmp(args[0], "auto") || !strcmp(args[0], "automatic"))) {
+        return qmi_message_nas_set_system_selection_preference_input_set_network_selection_preference(
+            in, QMI_NAS_NETWORK_SELECTION_PREFERENCE_AUTOMATIC, 0, 0, NULL);
+    }
+    if (argc != 3 || strcmp(args[0], "manual")) return false;
+
+    const char *mcc = args[1], *mnc = args[2];
+    size_t mnc_len = strlen(mnc);
+    if (strlen(mcc) != 3 || mnc_len < 1 || mnc_len > 3 ||
+        strspn(mcc, "0123456789") != 3 || strspn(mnc, "0123456789") != mnc_len) return false;
+    return qmi_message_nas_set_system_selection_preference_input_set_network_selection_preference(
+               in, QMI_NAS_NETWORK_SELECTION_PREFERENCE_MANUAL, atoi(mcc), atoi(mnc), NULL) &&
+           qmi_message_nas_set_system_selection_preference_input_set_mnc_pcs_digit_include_status(
+               in, mnc_len == 3, NULL);
+}
+
 static void run_nas_command(NasCtx *ctx) {
     const char *cmd = ctx->argv[1];
+
+    if (!strcmp(cmd, "get-mode-mask")) {
+        qmi_client_nas_get_system_selection_preference(ctx->nas, NULL, 6, NULL, on_get_mode_ready, ctx);
+        return;
+    }
 
     if (strcmp(cmd, "plmn-scan") == 0) {
         QmiMessageNasNetworkScanInput *sin = qmi_message_nas_network_scan_input_new();
@@ -1193,47 +1260,39 @@ static void run_nas_command(NasCtx *ctx) {
 
     if (strcmp(cmd, "fix-acq-order") == 0) {
         set_5g_first_acq_order(in);
-    } else if (strcmp(cmd, "set-plmn") == 0 && ctx->argc >= 3) {
-        const char *mode = ctx->argv[2];
-        if (strcmp(mode, "auto") == 0 || strcmp(mode, "automatic") == 0) {
-            qmi_message_nas_set_system_selection_preference_input_set_network_selection_preference(
-                in, QMI_NAS_NETWORK_SELECTION_PREFERENCE_AUTOMATIC, 0, 0, NULL);
-            set_5g_first_acq_order(in);
-        } else if (strcmp(mode, "manual") == 0 && ctx->argc >= 5) {
-            const char *mcc_s = ctx->argv[3];
-            const char *mnc_s = ctx->argv[4];
-            guint16 mcc = (guint16)strtoul(mcc_s, NULL, 10);
-            guint16 mnc = (guint16)strtoul(mnc_s, NULL, 10);
-            if (mcc < 100 || mcc > 999 || strlen(mnc_s) < 1 || strlen(mnc_s) > 3) {
-                printf("{\"ok\":false,\"error\":\"MCC/MNC 参数不合法\"}\n");
-                qmi_message_nas_set_system_selection_preference_input_unref(in);
-                finish(ctx, 1);
-                return;
-            }
-            qmi_message_nas_set_system_selection_preference_input_set_network_selection_preference(
-                in, QMI_NAS_NETWORK_SELECTION_PREFERENCE_MANUAL, mcc, mnc, NULL);
-            qmi_message_nas_set_system_selection_preference_input_set_mnc_pcs_digit_include_status(
-                in, strlen(mnc_s) == 3 ? TRUE : FALSE, NULL);
-            set_5g_first_acq_order(in);
-        } else {
-            printf("{\"ok\":false,\"error\":\"invalid set-plmn args\"}\n");
+    } else if (!strcmp(cmd, "set-plmn") && ctx->argc >= 3) {
+        if (!set_selection(in, ctx->argc - 2, ctx->argv + 2)) {
+            puts("{\"ok\":false,\"error\":\"invalid_plmn\"}");
             qmi_message_nas_set_system_selection_preference_input_unref(in);
             finish(ctx, 1);
             return;
         }
-    } else if (strcmp(cmd, "set-mode") == 0 && ctx->argc >= 3) {
-        const char *m = ctx->argv[2];
-        QmiNasRatModePreference pref =
-            QMI_NAS_RAT_MODE_PREFERENCE_UMTS | QMI_NAS_RAT_MODE_PREFERENCE_LTE | QMI_NAS_RAT_MODE_PREFERENCE_5GNR;
-        if (strcmp(m, "5g_sa") == 0 || strcmp(m, "nr_only") == 0) {
-            pref = QMI_NAS_RAT_MODE_PREFERENCE_5GNR;
-        } else if (strcmp(m, "5g_4g") == 0 || strcmp(m, "5g_nsa") == 0) {
-            pref = QMI_NAS_RAT_MODE_PREFERENCE_LTE | QMI_NAS_RAT_MODE_PREFERENCE_5GNR;
-        } else if (strcmp(m, "4g_only") == 0 || strcmp(m, "lte_only") == 0 || strcmp(m, "lte") == 0) {
-            pref = QMI_NAS_RAT_MODE_PREFERENCE_LTE;
-        }
-        qmi_message_nas_set_system_selection_preference_input_set_mode_preference(in, pref, NULL);
         set_5g_first_acq_order(in);
+    } else if ((!strcmp(cmd, "set-mode") || !strcmp(cmd, "set-mode-mask")) && ctx->argc >= 3) {
+        const char *m = ctx->argv[2];
+        unsigned long pref = 0;
+        if (!strcmp(cmd, "set-mode-mask")) {
+            if (m[0] && strspn(m, "0123456789") == strlen(m))
+                pref = strtoul(m, NULL, 10);
+        } else if (!strcmp(m, "5g_sa") || !strcmp(m, "nr_only")) {
+            pref = QMI_NAS_RAT_MODE_PREFERENCE_5GNR;
+        } else if (!strcmp(m, "5g_4g") || !strcmp(m, "5g_nsa")) {
+            pref = QMI_NAS_RAT_MODE_PREFERENCE_LTE | QMI_NAS_RAT_MODE_PREFERENCE_5GNR;
+        } else if (!strcmp(m, "4g_only") || !strcmp(m, "lte_only") || !strcmp(m, "lte")) {
+            pref = QMI_NAS_RAT_MODE_PREFERENCE_LTE;
+        } else if (!strcmp(m, "auto")) {
+            pref = QMI_NAS_RAT_MODE_PREFERENCE_UMTS | QMI_NAS_RAT_MODE_PREFERENCE_LTE | QMI_NAS_RAT_MODE_PREFERENCE_5GNR;
+        }
+        if (!pref || pref > UINT16_MAX ||
+            (ctx->argc > 3 && !set_selection(in, ctx->argc - 3, ctx->argv + 3))) {
+            puts("{\"ok\":false,\"error\":\"invalid_mode_or_plmn\"}");
+            qmi_message_nas_set_system_selection_preference_input_unref(in);
+            finish(ctx, 1);
+            return;
+        }
+        ctx->expected_mode_mask = (unsigned)pref;
+        qmi_message_nas_set_system_selection_preference_input_set_mode_preference(in, (QmiNasRatModePreference)pref, NULL);
+        if (!strcmp(cmd, "set-mode")) set_5g_first_acq_order(in);
     } else if (strcmp(cmd, "set-bands") == 0 && ctx->argc >= 5) {
         guint64 lte[8], sa[8], nsa[8];
         bool do_lte = false, do_sa = false, do_nsa = false;
@@ -1381,13 +1440,87 @@ static void read_at_response(int fd, char *out, size_t capacity, unsigned timeou
     }
 }
 
+/* Classify activation before opening the transport. Verify explicit CIDs
+ * against a fresh context listing on the same transport before sending. */
+static gboolean parse_cgact(const char *cmd, gboolean cids[256]) {
+    char normalized[280];
+    size_t n = 0;
+    for (; *cmd && n + 1 < sizeof(normalized); cmd++) {
+        if (!g_ascii_isspace(*cmd)) normalized[n++] = g_ascii_toupper(*cmd);
+    }
+    normalized[n] = '\0';
+    const char *p = strstr(normalized, "+CGACT=");
+    if (!p) return FALSE;
+    /* Do not accept compound activation commands in the passthrough. */
+    if (strchr(normalized, ';')) return TRUE;
+    p += sizeof("+CGACT=") - 1;
+    if (!strcmp(p, "?")) return FALSE;
+    char *end;
+    long state = strtol(p, &end, 10);
+    if (end == p || (*end && *end != ',')) return TRUE;
+    if (state == 0) return FALSE;
+    if (state != 1) return TRUE;
+    /* An omitted CID can apply activation to all defined contexts. */
+    if (!*end) return TRUE;
+    while (*end == ',') {
+        p = end + 1;
+        long cid = strtol(p, &end, 10);
+        if (end == p || cid < 1 || cid > 255) return TRUE;
+        cids[cid] = TRUE;
+    }
+    return *end != '\0';
+}
+
+static gboolean check_activation_contexts(const char *response, const gboolean cids[256]) {
+    gboolean seen[256] = {FALSE};
+    gchar **lines = g_strsplit_set(response, "\r\n", -1);
+    const char *last = "";
+    gboolean valid = TRUE;
+    for (gchar **it = lines; *it; it++) {
+        const char *line = g_strstrip(*it);
+        if (!*line) continue;
+        last = line;
+        if (!g_str_has_prefix(line, "+CGDCONT:")) continue;
+        unsigned cid;
+        char type[32];
+        int consumed = 0;
+        if (sscanf(line, "+CGDCONT: %3u , \"%31[^\"]\" %n", &cid, type, &consumed) != 2 ||
+            !consumed || (line[consumed] && line[consumed] != ',') || cid >= 256) {
+            valid = FALSE;
+            break;
+        }
+        if (!cids[cid]) continue;
+        if (seen[cid] || (g_ascii_strcasecmp(type, "IP") && g_ascii_strcasecmp(type, "IPV4") &&
+                         g_ascii_strcasecmp(type, "IPV6") && g_ascii_strcasecmp(type, "IPV4V6") &&
+                         g_ascii_strcasecmp(type, "PPP") && g_ascii_strcasecmp(type, "NON-IP"))) {
+            valid = FALSE;
+            break;
+        }
+        seen[cid] = TRUE;
+    }
+    valid = valid && !strcmp(last, "OK");
+    for (unsigned i = 1; valid && i < 256; i++)
+        if (cids[i] && !seen[i]) valid = FALSE;
+    g_strfreev(lines);
+    return valid;
+}
+
 static int run_at_command(const char *cmd) {
+    if (strpbrk(cmd, "\r\n")) {
+        puts("{\"ok\":false,\"error\":\"AT 调试仅允许单行指令\"}");
+        return 1;
+    }
     const char *devs[] = { "/dev/smd11", "/dev/smd7", NULL };
     const char probe[] = "AT\r\n";
     char req[280];
     int rlen = snprintf(req, sizeof(req), "%s\r\n", cmd);
     if (rlen <= 2 || rlen >= (int)sizeof(req)) {
         printf("{\"ok\":false,\"error\":\"AT 指令长度不合法\"}\n");
+        return 1;
+    }
+    gboolean activation_cids[256] = {FALSE};
+    if (parse_cgact(cmd, activation_cids)) {
+        puts("{\"ok\":false,\"error\":\"已拦截全量或格式不明确的 AT 激活指令，请明确指定普通数据 CID\"}");
         return 1;
     }
 
@@ -1429,6 +1562,22 @@ static int run_at_command(const char *cmd) {
     if (fd < 0) {
         printf("{\"ok\":false,\"error\":\"基带 AT 通道无有效响应\"}\n");
         return 1;
+    }
+
+    for (unsigned i = 1; i < G_N_ELEMENTS(activation_cids); i++) {
+        if (!activation_cids[i]) continue;
+        const char query[] = "AT+CGDCONT?\r\n";
+        alarm(3);
+        ssize_t sent = write(fd, query, sizeof(query) - 1);
+        alarm(0);
+        if (sent == sizeof(query) - 1)
+            read_at_response(fd, out, sizeof(out), 1800);
+        if (sent != sizeof(query) - 1 || !check_activation_contexts(out, activation_cids)) {
+            close(fd);
+            puts("{\"ok\":false,\"error\":\"已拦截 Ethernet 或类型未确认的 CID；Ethernet 请使用 WDS 拨号\"}");
+            return 1;
+        }
+        break;
     }
 
     if (g_ascii_strcasecmp(cmd, "AT") != 0) {

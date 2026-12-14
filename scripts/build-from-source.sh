@@ -21,7 +21,7 @@ OPENWRT_DIR="${OPENWRT_DIR:-$WORK_DIR/openwrt}"
 FT_DIR="${FT_DIR:-$WORK_DIR/freetype-musl}"
 OUT_BIN_DIR="$REPO_ROOT/bin"
 OUT_BUILD_DIR="$REPO_ROOT/build"
-OPENWRT_TAG="${OPENWRT_TAG:-openwrt-25.12}"
+OPENWRT_TAG="${OPENWRT_TAG:-v25.12.6}"
 FT_VER="2.13.3"
 JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 
@@ -120,7 +120,10 @@ if [ "$BINS_ONLY" = "0" ]; then
 
     # Inject PR_SET_CHILD_SUBREAPER patch into procd for single-userspace namespace takeover
     mkdir -p package/system/procd/patches
-    cp -f "$REPO_ROOT/patches/900-u60-subreaper-init.patch" package/system/procd/patches/
+    if ! cmp -s "$REPO_ROOT/patches/900-u60-subreaper-init.patch" package/system/procd/patches/900-u60-subreaper-init.patch; then
+        cp -f "$REPO_ROOT/patches/900-u60-subreaper-init.patch" package/system/procd/patches/
+        rm -rf build_dir/target-*/procd-*
+    fi
 
     cp -f "$REPO_ROOT/configs/u60-b31-stage5.config" .config
     make defconfig
@@ -138,6 +141,10 @@ if [ "$BINS_ONLY" = "0" ]; then
 
     TGT_ROOT="$(ls -d build_dir/target-aarch64_generic_musl*/root-armsr | head -n 1)"
     cp -f "$TGT_ROOT/sbin/procd" "$OUT_BIN_DIR/procd"
+    if ! grep -qa 'PROCD_SUBREAPER' "$OUT_BIN_DIR/procd"; then
+        echo "ERROR: Built procd ($OUT_BIN_DIR/procd) is missing PROCD_SUBREAPER patch!" >&2
+        exit 1
+    fi
     if [ -f "$TGT_ROOT/usr/bin/dropbearconvert" ]; then
         cp -f "$TGT_ROOT/usr/bin/dropbearconvert" "$OUT_BIN_DIR/dropbearconvert"
     else
@@ -214,7 +221,12 @@ QMI_LIBS=(
 "$CC" "${COMMON_CFLAGS[@]}" -static "$REPO_ROOT/src/u60-unshare.c" -Wl,--gc-sections -o "$OUT_BIN_DIR/unshare"
 "$CC" "${COMMON_CFLAGS[@]}" "$REPO_ROOT/src/u60-ipa-ctl.c"  -Wl,--gc-sections -o "$OUT_BIN_DIR/u60-ipa-ctl"
 "$CC" "${COMMON_CFLAGS[@]}" "$REPO_ROOT/src/u60-nsmount.c"  -Wl,--gc-sections -o "$OUT_BIN_DIR/u60-nsmount"
-"$CC" "${COMMON_CFLAGS[@]}" "$REPO_ROOT/src/u60-qmi-diag.c" -Wl,--gc-sections -ldl -lpthread -lm -o "$OUT_BIN_DIR/u60-qmi-diag"
+DIAG_CFLAGS=()
+# Include the experimental DIAG reader. Captures explicitly opt in at runtime.
+if [ "${U60_BUILD_DIAG_AUX:-1}" = "1" ]; then
+    DIAG_CFLAGS+=(-DSIG_ENABLE_DIAG_AUX)
+fi
+"$CC" "${COMMON_CFLAGS[@]}" "${DIAG_CFLAGS[@]}" "$REPO_ROOT/src/u60-qmi-diag.c" -Wl,--gc-sections -ldl -lpthread -lm -o "$OUT_BIN_DIR/u60-qmi-diag"
 "$CC" "${COMMON_CFLAGS[@]}" -I"$TGT_DIR/usr/include" "$REPO_ROOT/src/u60-voiced.c" \
     -Wl,--gc-sections -L"$TGT_DIR/usr/lib" -Wl,-rpath-link,"$TGT_DIR/usr/lib" \
     -lssl -lcrypto -ldl -lpthread -lm -o "$OUT_BIN_DIR/u60-voiced"
@@ -276,6 +288,10 @@ for b in procd dropbearconvert; do
         chmod 0755 "$OUT_BIN_DIR/$b"
     fi
 done
+if [ -f "$OUT_BIN_DIR/procd" ] && ! grep -qa 'PROCD_SUBREAPER' "$OUT_BIN_DIR/procd"; then
+    echo "ERROR: $OUT_BIN_DIR/procd is missing PROCD_SUBREAPER patch!" >&2
+    exit 1
+fi
 
     if [ ! -f "$OUT_BIN_DIR/mihomo" ]; then
         MIHOMO_VER="${MIHOMO_VER:-v1.19.34}"
@@ -289,6 +305,22 @@ done
         fi
     fi
 
+    BS_VER="${BS_VER:-v0.0.3}"
+    BS_SHA256="5b0c00a642e60226348706f6d0cc4948c268909cbd7dab983518eb730806ed0e"
+    BS_BIN="$DL_DIR/better-speedtest-linux-arm64-$BS_VER"
+    if [ ! -f "$BS_BIN" ]; then
+        curl --fail --location --silent --show-error --retry 3 \
+            --proto '=https' --proto-redir '=https' \
+            -o "$BS_BIN" "https://github.com/Gaimoydev/better-speedtest/releases/download/$BS_VER/better-speedtest-linux-arm64"
+    fi
+    if command -v sha256sum >/dev/null 2>&1; then
+        printf '%s  %s\n' "$BS_SHA256" "$BS_BIN" | sha256sum -c -
+    else
+        printf '%s  %s\n' "$BS_SHA256" "$BS_BIN" | shasum -a 256 -c -
+    fi
+    cp -f "$BS_BIN" "$OUT_BIN_DIR/better-speedtest"
+    chmod 0755 "$OUT_BIN_DIR/better-speedtest"
+
 OPENWRT_DIR="$OPENWRT_DIR" FT_DIR="$FT_DIR" bash "$REPO_ROOT/native-screen/build.sh" \
     "$REPO_ROOT/native-screen" \
     "$OUT_BIN_DIR/u60-screen-ui" \
@@ -299,5 +331,13 @@ OPENWRT_DIR="$OPENWRT_DIR" FT_DIR="$FT_DIR" bash "$REPO_ROOT/native-screen/build
 # Step 4: Assemble Universal Installer Bundle in dist/
 # ------------------------------------------------------------------------------
 echo "==> [4/4] Packaging universal OpenWrt installer bundle..."
+# Use the native interpreter built by the target SDK (matching target bytecode format).
+SDK_PYTHON="$OPENWRT_DIR/staging_dir/hostpkg/bin/python3"
+RUNTIME_SRC="$REPO_ROOT/rootfs-overlay/usr/lib/u60-signaling/pycrate.zip"
+if [ -x "$SDK_PYTHON" ]; then
+    "$SDK_PYTHON" -W ignore::SyntaxWarning "$REPO_ROOT/scripts/compile-signaling-runtime.py" \
+        "$RUNTIME_SRC" "$REPO_ROOT/build/pycrate-runtime.zip"
+    export U60_SIGNALING_RUNTIME_ZIP="$REPO_ROOT/build/pycrate-runtime.zip"
+fi
 python3 "$REPO_ROOT/scripts/package-installer.py" --base-url "$BASE_URL"
 echo "==> Build complete! Output artifacts are ready in $REPO_ROOT/dist/"

@@ -118,6 +118,8 @@ enum {
     ACT_OC_TEST,
     ACT_SPEEDTEST_TOGGLE,
     ACT_SPEEDTEST_SELECT,
+    ACT_SPEEDTEST_MODE,
+    ACT_SPEEDTEST_DUR,
     ACT_TRAF_QUOTA_STEP,
     ACT_TRAF_QUOTA_PRESET,
     ACT_TRAF_DAY_STEP,
@@ -133,6 +135,7 @@ enum {
     ACT_SMS_READ_ALL,
     ACT_SMS_TOGGLE_READ,
     ACT_CHG_SUSPEND,
+    ACT_CHG_POLICY_SET,
     ACT_MOB_RECONNECT,
     ACT_SIM_SET,
     ACT_LOCK_TOGGLE,
@@ -1373,6 +1376,12 @@ static int draw_main_statusbar(gfx_ctx_t *g, const u60_state_t *s, const gfx_the
     int rat_sz   = (!strcmp(rat_s, "无网")) ? 12 : ((strlen(rat_s) >= 6) ? 13 : 14);
     int rat_w    = gfx_text_vcenter(g, rat_font, rat_sz, rx, cy, rat_s, th->txt_main, 255, ALIGN_RIGHT);
     rx -= rat_w + 5;
+
+    if (s->registered && s->hst_mode && rx > 80) {
+        int hst_x = rx - 15;
+        gfx_status_hst(g, hst_x, cy, th->txt_main, th->is_light);
+        rx = hst_x - 4;
+    }
 
     if (s->rep_state > 0) {
         int rep_x = rx - 15;
@@ -2839,15 +2848,24 @@ static void draw_page_home(gfx_ctx_t *g, const u60_state_t *s, const gfx_theme_t
 
     const char *rat_s = norm_rat_label(s);
 
+    int rat_end_x = 26;
     if (s->airplane_mode) {
         gfx_text_base(g, FONT_UI, 28, 26, 82, "飞行模式", RGB(245, 158, 11), 245, ALIGN_LEFT);
     } else if (!strcmp(rat_s, "无网")) {
         gfx_text_base(g, FONT_UI, 28, 26, 82, "无信号", th->txt_muted, 240, ALIGN_LEFT);
     } else if (!strcmp(rat_s, "5G NSA")) {
         int rw = gfx_text_base(g, FONT_NUM, 42, 26, 84, "5G", th->txt_main, 255, ALIGN_LEFT);
-        gfx_text_base(g, FONT_NUM, 20, 26 + rw + 6, 84, "NSA", th->txt_sub, 245, ALIGN_LEFT);
+        int nw = gfx_text_base(g, FONT_NUM, 20, 26 + rw + 6, 84, "NSA", th->txt_sub, 245, ALIGN_LEFT);
+        rat_end_x = 26 + rw + 6 + nw;
     } else {
-        gfx_text_base(g, FONT_NUM, 42, 26, 84, rat_s, th->txt_main, 255, ALIGN_LEFT);
+        int rw = gfx_text_base(g, FONT_NUM, 42, 26, 84, rat_s, th->txt_main, 255, ALIGN_LEFT);
+        rat_end_x = 26 + rw;
+    }
+    if (!s->airplane_mode && s->registered && s->hst_mode && (rat_end_x + 8 + 52) < 218) {
+        int bx = rat_end_x + 8;
+        gfx_col_t hst_fg = th->is_light ? RGB(2, 132, 199) : RGB(56, 189, 248);
+        gfx_round_rect(g, bx, 60, 52, 18, 9, RGB(14, 165, 233), th->is_light ? 40 : 55, hst_fg, 165);
+        gfx_text_vcenter(g, FONT_UI, 10, bx + 26, 69, "高铁模式", hst_fg, 255, ALIGN_CENTER);
     }
 
     if (s->airplane_mode) {
@@ -3306,7 +3324,10 @@ static void draw_page_network(gfx_ctx_t *g, const u60_state_t *s, const ui_nav_t
     else if (!s->data_enabled)
         snprintf(buf, sizeof(buf), "%s · 数据关闭", rat_s);
     else
-        snprintf(buf, sizeof(buf), s->registered ? (s->roaming ? "%s · R · 已连接" : "%s · 已连接") : "%s · 搜索中", rat_s);
+        snprintf(buf, sizeof(buf), s->registered
+            ? (s->hst_mode ? (s->roaming ? "%s · R · 高铁" : "%s · 高铁 · 已连接")
+                           : (s->roaming ? "%s · R · 已连接" : "%s · 已连接"))
+            : "%s · 搜索中", rat_s);
     int pw = gfx_text_width(FONT_UI, 11, buf) + 26;
     int px = 310 - pw;
     gfx_glass_card(g, px, 35, pw, 24, 12, 0);
@@ -3658,8 +3679,12 @@ static int draw_sub_tools(gfx_ctx_t *g, const u60_state_t *s, const ui_nav_t *nv
     /* Row 2: 3 Quick Tool Tiles (网速测速 | 出口查询 | 延迟检测, y=184, h=62) */
     const char *tt[3] = { "网速测速", "出口查询", "延迟检测" };
     char ts0[32], ts2[32];
-    int sel_st = (s->st_sel >= 0 && s->st_sel < 3) ? s->st_sel : 0;
-    utf8_fit_px(ts0, sizeof(ts0), s->st_names[sel_st][0] ? s->st_names[sel_st] : "多节点可选", FONT_UI, 11, 76);
+    static const char *const st_src_names[4] = { "全球网测", "自动择优", "Ookla", "多源 CDN" };
+    int sel_st = (s->st_src >= 0 && s->st_src < 4) ? s->st_src : 0;
+    if (s->st_running)
+        snprintf(ts0, sizeof(ts0), "正在测速...");
+    else
+        utf8_fit_px(ts0, sizeof(ts0), st_src_names[sel_st], FONT_UI, 11, 76);
     int lat_busy_tile = s->lat_loading && ms_before(now_ms, s->lat_pend_until);
     {
         int done_c = 0, ok_c = 0, sum_ms = 0;
@@ -3687,7 +3712,7 @@ static int draw_sub_tools(gfx_ctx_t *g, const u60_state_t *s, const ui_nav_t *nv
     for (int i = 0; i < 3; i++) {
         int cx = 10 + i * 102 + (i == 2 ? 1 : 0);
         int cw = (i == 1) ? 96 : 95;
-        int t_busy = (i == 2 && lat_busy_tile);
+        int t_busy = (i == 0 && s->st_running) || (i == 2 && lat_busy_tile);
         gfx_glass_card(g, cx, 184, cw, 62, 14, t_busy);
         gfx_text_vcenter(g, FONT_UI, 13, cx + 11, 205, tt[i], th->txt_main, 255, ALIGN_LEFT);
         if (t_busy) {
@@ -3814,7 +3839,9 @@ static int draw_sub_settings(gfx_ctx_t *g, const u60_state_t *s, const gfx_theme
     gfx_icon_badge(g, 174, 169, 28, RGB(38, 156, 101), ICON_LEAF);
     gfx_text_vcenter(g, FONT_UI, 14, 210, 174, "电池与供电", th->txt_main, 255, ALIGN_LEFT);
     gfx_text_vcenter(g, FONT_UI, 12, 210, 193,
-                     (s->rev_chg_mode > 0) ? "反向供电已开" : (s->chg_suspend ? "旁路直供已开" : "电源与供电管理"),
+                     (s->rev_chg_mode > 0) ? "反向供电已开" :
+                     ((s->chg_policy == 2) ? "旁路直供已开" :
+                     ((s->chg_policy == 1) ? "80% 充电保护" : "100% 标准满充")),
                      th->txt_muted, 255, ALIGN_LEFT);
     gfx_hit_add(g, 164, 158, 146, 50, ACT_OPEN_SUB, SUB_BATTERY);
 
@@ -4398,20 +4425,20 @@ static int draw_sub_netmode(gfx_ctx_t *g, const u60_state_t *s, const ui_nav_t *
         gfx_hit_add(g, bx, by - 1, 88, 28, ACT_APN_PRESET, i);
     }
 
-    /* PDP IP Protocol Row (IPV4V6 | IP | IPV6) */
+    /* PDP / PDU Protocol Row (IPV4V6 | IP | IPV6 | Ethernet) */
     gfx_text_vcenter(g, FONT_UI, 11, 22, y + 163, "承载协议", th->txt_muted, 240, ALIGN_LEFT);
-    static const char *const pdp_codes[3] = { "IPV4V6", "IP", "IPV6" };
-    static const char *const pdp_lbls[3]  = { "双栈 v4/v6", "仅 IPv4", "仅 IPv6" };
+    static const char *const pdp_codes[4] = { "IPV4V6", "IP", "IPV6", "Ethernet" };
+    static const char *const pdp_lbls[4]  = { "双栈", "IPv4", "IPv6", "Eth" };
     const char *cur_pdp = s->cfg_pdp[0] ? s->cfg_pdp : "IPV4V6";
-    for (int i = 0; i < 3; i++) {
-        int bx = 94 + i * 71;
+    for (int i = 0; i < 4; i++) {
+        int bx = 78 + i * 57;
         int on = !strcasecmp(cur_pdp, pdp_codes[i]);
-        gfx_round_rect(g, bx, y + 150, 66, 26, 8,
+        gfx_round_rect(g, bx, y + 150, 53, 26, 8,
                        on ? RGB(45, 212, 191) : RGB(255, 255, 255), on ? 195 : 20,
                        RGB(255, 255, 255), 30);
-        gfx_text_vcenter(g, FONT_UI, 11, bx + 33, y + 163, pdp_lbls[i],
+        gfx_text_vcenter(g, FONT_UI, 11, bx + 26, y + 163, pdp_lbls[i],
                          on ? RGB(255, 255, 255) : th->txt_sub, 255, ALIGN_CENTER);
-        gfx_hit_add(g, bx, y + 148, 66, 30, ACT_APN_PDP, i);
+        gfx_hit_add(g, bx, y + 148, 53, 30, ACT_APN_PDP, i);
     }
 
     return y + 202;
@@ -4786,8 +4813,35 @@ static int draw_sub_battery(gfx_ctx_t *g, const u60_state_t *s, const gfx_theme_
     int y = 68;
     int pkind = power_mode_kind(s);
     int rcm = (s->rev_chg_mode >= 0 && s->rev_chg_mode <= 2) ? s->rev_chg_mode : 0;
+    int cpol = (s->chg_policy >= 0 && s->chg_policy <= 2) ? s->chg_policy : (s->chg_suspend ? 2 : 0);
 
-    /* 1. 3-Mode Reverse Power Supply Card (关闭 / 供电+供网 / 18W 快充) */
+    /* 1. 3-Mode Charging Policy Card (100% 满充 / 80% 保护 / 旁路直供) */
+    gfx_glass_card(g, 10, y, 300, 92, 16, cpol > 0);
+    gfx_text_vcenter(g, FONT_UI, 14, 22, y + 18, "充电保护策略", th->txt_main, 255, ALIGN_LEFT);
+    const char *cp_tag = (cpol == 2) ? "旁路直供" : ((cpol == 1) ? "80% 保护" : "100% 满充");
+    gfx_col_t cp_tcol  = (cpol == 2) ? RGB(251, 191, 36) : ((cpol == 1) ? RGB(52, 211, 153) : RGB(96, 165, 250));
+    gfx_text_vcenter(g, FONT_UI, 11, 298, y + 18, cp_tag, cp_tcol, 245, ALIGN_RIGHT);
+
+    static const char *const cp_lbls[3] = { "100% 满充", "80% 保护", "旁路直供" };
+    for (int i = 0; i < 3; i++) {
+        int bx = 20 + i * 95;
+        int sel = (cpol == i);
+        gfx_col_t fcol = (i == 2) ? RGB(245, 158, 11) : ((i == 1) ? RGB(16, 185, 129) : RGB(59, 130, 246));
+        gfx_round_rect(g, bx, y + 34, 90, 28, 10,
+                       sel ? fcol : RGB(255, 255, 255),
+                       sel ? 225 : 22,
+                       RGB(255, 255, 255), sel ? 55 : 28);
+        gfx_text_vcenter(g, FONT_UI, 12, bx + 45, y + 48, cp_lbls[i],
+                         sel ? RGB(255, 255, 255) : th->txt_sub, 255, ALIGN_CENTER);
+        gfx_hit_add(g, bx, y + 32, 90, 32, ACT_CHG_POLICY_SET, i);
+    }
+    const char *cp_desc = (cpol == 2) ? "启用硬件级旁路直供，立即停止电池充电并由 USB 供电" :
+                          ((cpol == 1) ? "充至或回落至 80% 后转旁路直供，兼顾续航与寿命" :
+                                         "充至 100% 满电并维持直供（关闭 16h 自动降电）");
+    gfx_text_vcenter(g, FONT_UI, 11, 22, y + 76, cp_desc, th->txt_muted, 235, ALIGN_LEFT);
+    y += 98;
+
+    /* 2. 3-Mode Reverse Power Supply Card (关闭 / 供电+供网 / 18W 快充) */
     gfx_glass_card(g, 10, y, 300, 92, 16, rcm > 0);
     gfx_text_vcenter(g, FONT_UI, 14, 22, y + 18, "反向供电模式", th->txt_main, 255, ALIGN_LEFT);
     const char *rc_tag = (rcm == 2) ? "18W 快充" : ((rcm == 1) ? "供电与供网" : "已关闭");
@@ -4813,16 +4867,11 @@ static int draw_sub_battery(gfx_ctx_t *g, const u60_state_t *s, const gfx_theme_
     gfx_text_vcenter(g, FONT_UI, 11, 22, y + 76, rc_desc, th->txt_muted, 235, ALIGN_LEFT);
     y += 98;
 
-    /* 2. Bento Row: 旁路直供 & 电量百分比 (w=146 each, h=44, consistent with Screen & Settings) */
-    gfx_glass_card(g, 10, y, 146, 44, 14, s->chg_suspend);
-    gfx_text_vcenter(g, FONT_UI, 14, 20, y + 22, "旁路直供", th->txt_main, 255, ALIGN_LEFT);
-    gfx_ios_switch(g, 108, y + 11, 38, 22, s->chg_suspend);
-    gfx_hit_add(g, 10, y, 146, 44, ACT_CHG_SUSPEND, 0);
-
-    gfx_glass_card(g, 164, y, 146, 44, 14, s->show_bat_pct);
-    gfx_text_vcenter(g, FONT_UI, 14, 174, y + 22, "电量百分比", th->txt_main, 255, ALIGN_LEFT);
-    gfx_ios_switch(g, 262, y + 11, 38, 22, s->show_bat_pct);
-    gfx_hit_add(g, 164, y, 146, 44, ACT_BATPCT_TOGGLE, 0);
+    /* 3. Top-bar Battery Percentage Toggle Row */
+    gfx_glass_card(g, 10, y, 300, 44, 14, s->show_bat_pct);
+    gfx_text_vcenter(g, FONT_UI, 14, 22, y + 22, "状态栏显示电量百分比", th->txt_main, 255, ALIGN_LEFT);
+    gfx_ios_switch(g, 260, y + 11, 38, 22, s->show_bat_pct);
+    gfx_hit_add(g, 10, y, 300, 44, ACT_BATPCT_TOGGLE, 0);
     y += 50;
 
     gfx_glass_card(g, 10, y, 300, 156, 16, 0);
@@ -4834,8 +4883,11 @@ static int draw_sub_battery(gfx_ctx_t *g, const u60_state_t *s, const gfx_theme_
         "电池温度"
     };
     char vals[5][56];
+    const char *direct_zh = (cpol == 2) ? "旁路直供" :
+                            ((cpol == 1) ? "旁路直供 (80%)" :
+                            ((s->bat_pct >= 100) ? "满电直供" : "旁路直供"));
     const char *st_zh = (pkind == 3) ? ((rcm == 2) ? "18W 快充供电" : "反向供电 (OTG)") :
-                        ((pkind == 2) ? "旁路直供" :
+                        ((pkind == 2) ? direct_zh :
                         ((pkind == 1) ? "正在充电" : "电池供电"));
     snprintf(vals[0], sizeof(vals[0]), "%d%% · %s", s->bat_pct, st_zh);
 
@@ -4993,48 +5045,168 @@ static int draw_sub_clients(gfx_ctx_t *g, const u60_state_t *s, const gfx_theme_
     return y + 12;
 }
 
-static int draw_sub_speedtest(gfx_ctx_t *g, const u60_state_t *s, const gfx_theme_t *th)
+static int draw_sub_speedtest(gfx_ctx_t *g, const u60_state_t *s, uint32_t now_ms, const gfx_theme_t *th)
 {
-    char v1[24], buf[96];
-    int y = 72;
-    int sel = (s->st_sel >= 0 && s->st_sel < 3) ? s->st_sel : 0;
+    static const char *const src_lbl[4]  = { "全球网测", "自动", "Ookla", "CDN" };
+    static const char *const src_full[4] = { "全球网测", "自动择优", "Ookla", "多源 CDN" };
+    static const char *const mode_lbl[3] = { "上下行", "仅下载", "仅上传" };
+    char v1[24], u1[20], buf[128], fit[128];
+    int y = 68;
+    int src_i  = (s->st_src >= 0 && s->st_src < 4) ? s->st_src : 0;
+    int mode_i = (s->st_mode >= 0 && s->st_mode < 3) ? s->st_mode : 0;
+    int dur_s  = (s->st_dur == 5 || s->st_dur == 10 || s->st_dur == 15 || s->st_dur == 30) ? s->st_dur : 10;
+    double scale = s->unit_mb_s ? 0.125 : 1.0;
+    const char *base_u = s->unit_mb_s ? "MB/s" : "Mbps";
 
-    gfx_glass_card(g, 10, y, 300, 188, 16, s->st_running);
-    snprintf(buf, sizeof(buf), s->st_running ? "正在测速：%s..." : "当前测速源：%s",
-             s->st_names[sel][0] ? s->st_names[sel] : "默认测速源");
-    gfx_text_vcenter(g, FONT_UI, 13, 22, y + 20, buf, th->txt_sub, 240, ALIGN_LEFT);
-    snprintf(v1, sizeof(v1), "%.1f", s->st_running ? s->st_cur_mbps : s->st_peak_dl_mbps);
-    gfx_val_unit(g, 22, y + 70, v1, 40, th->txt_main, 6, "Mbps", 14, th->txt_muted, ALIGN_LEFT);
-    gfx_sparkline(g, 22, y + 84, 276, 48, s->st_hist, 32, 0, RGB(82, 156, 255), 75, 1);
+    gfx_col_t mint_c = RGB(45, 212, 191);
+    gfx_col_t sky_c  = RGB(96, 165, 250);
+    gfx_col_t hero_c = (s->st_phase == 3) ? sky_c : mint_c;
 
-    gfx_round_rect(g, 80, y + 144, 160, 32, 16,
-                   s->st_running ? th->bad : RGB(59, 130, 246), 240, RGB(255, 255, 255), 40);
-    gfx_text_vcenter(g, FONT_UI, 13, 160, y + 160, s->st_running ? "停止测速" : "开始测速",
-                     RGB(255, 255, 255), 255, ALIGN_CENTER);
-    gfx_hit_add(g, 74, y + 140, 172, 40, ACT_SPEEDTEST_TOGGLE, 0);
-    y += 198;
+    /* Card 1: Better-Speedtest Live Dashboard (y=68, h=238) */
+    gfx_glass_card(g, 10, y, 300, 238, 16, s->st_running);
 
-    /* 3 Selectable Custom Speedtest Nodes (configured in LuCI / WebApp) */
-    gfx_glass_card(g, 10, y, 300, 172, 16, 0);
-    gfx_text_vcenter(g, FONT_UI, 12, 22, y + 20, "测速源选择（可在 Web 后台配置最多 3 组）", th->txt_muted, 240, ALIGN_LEFT);
-    for (int i = 0; i < 3; i++) {
-        int ry = y + 36 + i * 42;
-        int on = (sel == i);
-        int has_url = (s->st_urls[i][0] != 0);
-        gfx_round_rect(g, 18, ry, 284, 36, 10,
-                       on ? RGB(59, 130, 246) : RGB(255, 255, 255), on ? 215 : 20,
-                       RGB(255, 255, 255), on ? 48 : 26);
-        const char *nm = s->st_names[i][0] ? s->st_names[i] : (i == 0 ? "默认测速源" : "备用节点");
-        snprintf(buf, sizeof(buf), "%d. %s", i + 1, nm);
-        gfx_text_vcenter(g, FONT_UI, 13, 30, ry + 18, buf,
-                         on ? RGB(255, 255, 255) : (has_url ? th->txt_main : th->txt_muted), 255, ALIGN_LEFT);
-        gfx_text_vcenter(g, FONT_UI, 11, 290, ry + 18,
-                         on ? "已选中" : (has_url ? "切换" : "未配置"),
-                         on ? RGB(255, 255, 255) : th->txt_muted, 235, ALIGN_RIGHT);
-        if (has_url)
-            gfx_hit_add(g, 18, ry, 284, 36, ACT_SPEEDTEST_SELECT, i);
+    if (s->st_running && s->st_phase <= 1) {
+        gfx_spinner(g, 27.0f, (float)(y + 20), 4.8f, 1.6f, now_ms, mint_c);
+        snprintf(buf, sizeof(buf), "%s", s->st_meta[0] ? s->st_meta : "正在定位就近测速节点…");
+        utf8_fit_px(fit, sizeof(fit), buf, FONT_UI, 12, 196);
+        gfx_text_vcenter(g, FONT_UI, 12, 38, y + 20, fit, mint_c, 255, ALIGN_LEFT);
+    } else if (s->st_running && s->st_phase == 2) {
+        snprintf(buf, sizeof(buf), "下载测速 · %s", s->st_node[0] ? s->st_node : src_full[src_i]);
+        utf8_fit_px(fit, sizeof(fit), buf, FONT_UI, 12, 212);
+        gfx_text_vcenter(g, FONT_UI, 12, 22, y + 20, fit, mint_c, 255, ALIGN_LEFT);
+    } else if (s->st_running && s->st_phase == 3) {
+        snprintf(buf, sizeof(buf), "上传测速 · %s", s->st_node[0] ? s->st_node : src_full[src_i]);
+        utf8_fit_px(fit, sizeof(fit), buf, FONT_UI, 12, 212);
+        gfx_text_vcenter(g, FONT_UI, 12, 22, y + 20, fit, sky_c, 255, ALIGN_LEFT);
+    } else if (s->st_phase == 4) {
+        snprintf(buf, sizeof(buf), "测速完成 · %s", s->st_node[0] ? s->st_node : src_full[src_i]);
+        utf8_fit_px(fit, sizeof(fit), buf, FONT_UI, 12, 212);
+        gfx_text_vcenter(g, FONT_UI, 12, 22, y + 20, fit, mint_c, 255, ALIGN_LEFT);
+    } else if (s->st_phase == 5) {
+        snprintf(buf, sizeof(buf), "%s", s->st_meta[0] ? s->st_meta : "测速异常，请稍后重试");
+        utf8_fit_px(fit, sizeof(fit), buf, FONT_UI, 12, 212);
+        gfx_text_vcenter(g, FONT_UI, 12, 22, y + 20, fit, th->bad, 255, ALIGN_LEFT);
+    } else {
+        snprintf(buf, sizeof(buf), "Better-Speedtest · %s", src_full[src_i]);
+        utf8_fit_px(fit, sizeof(fit), buf, FONT_UI, 12, 212);
+        gfx_text_vcenter(g, FONT_UI, 12, 22, y + 20, fit, th->txt_sub, 240, ALIGN_LEFT);
     }
-    return y + 184;
+
+    /* Right source pill badge */
+    gfx_round_rect(g, 240, y + 10, 58, 20, 10, hero_c, 34, hero_c, 90);
+    gfx_text_vcenter(g, FONT_UI, 10, 269, y + 20, src_lbl[src_i], hero_c, 250, ALIGN_CENTER);
+
+    /* Hero Value + Unit + Peak */
+    double hero_v = s->st_cur_mbps * scale;
+    double peak_v = s->st_peak_mbps * scale;
+    snprintf(v1, sizeof(v1), "%.1f", hero_v);
+    if (s->st_phase == 3 || (s->st_phase == 4 && s->st_dl_mbps <= 0.0 && s->st_ul_mbps > 0.0))
+        snprintf(u1, sizeof(u1), "%s ↑", base_u);
+    else
+        snprintf(u1, sizeof(u1), "%s ↓", base_u);
+    gfx_val_unit(g, 22, y + 66, v1, 38, th->txt_main, 6, u1, 13, hero_c, ALIGN_LEFT);
+
+    snprintf(buf, sizeof(buf), "峰值 %.1f", peak_v);
+    gfx_text_vcenter(g, FONT_UI, 11, 296, y + 48, buf, th->txt_muted, 230, ALIGN_RIGHT);
+    if (s->st_meta[0] && (s->st_phase == 4 || s->st_phase == 2 || s->st_phase == 3)) {
+        utf8_fit_px(fit, sizeof(fit), s->st_meta, FONT_UI, 10, 116);
+        gfx_text_vcenter(g, FONT_UI, 10, 296, y + 64, fit, th->txt_sub, 215, ALIGN_RIGHT);
+    }
+
+    /* Live Throughput Sparkline */
+    gfx_sparkline(g, 22, y + 76, 276, 40, s->st_hist, 32, 0, hero_c, 72, 1);
+
+    /* 4-Column Better-Speedtest Metrics Strip (下载 | 上传 | 延迟 | 抖动) */
+    static const char *const mk[4] = { "下载", "上传", "延迟", "抖动" };
+    for (int i = 0; i < 4; i++) {
+        int mx = 18 + i * 71;
+        gfx_round_rect(g, mx, y + 124, 68, 48, 10, RGB(255, 255, 255), 16, RGB(255, 255, 255), 24);
+        gfx_text_vcenter(g, FONT_UI, 10, mx + 8, y + 137, mk[i], th->txt_muted, 230, ALIGN_LEFT);
+        gfx_col_t vc = th->txt_main;
+        if (i == 0) {
+            if (s->st_dl_mbps > 0.0) {
+                snprintf(buf, sizeof(buf), "%.1f", s->st_dl_mbps * scale);
+                vc = mint_c;
+            } else {
+                snprintf(buf, sizeof(buf), "--");
+            }
+        } else if (i == 1) {
+            if (s->st_ul_na) {
+                snprintf(buf, sizeof(buf), "N/A");
+                vc = th->txt_muted;
+            } else if (s->st_ul_mbps > 0.0) {
+                snprintf(buf, sizeof(buf), "%.1f", s->st_ul_mbps * scale);
+                vc = sky_c;
+            } else {
+                snprintf(buf, sizeof(buf), "--");
+            }
+        } else if (i == 2) {
+            if (s->st_ping_ms > 0.0)
+                snprintf(buf, sizeof(buf), "%d ms", (int)(s->st_ping_ms + 0.5));
+            else
+                snprintf(buf, sizeof(buf), "--");
+        } else {
+            if (s->st_jitter_ms > 0.0)
+                snprintf(buf, sizeof(buf), "%.1f", s->st_jitter_ms);
+            else
+                snprintf(buf, sizeof(buf), "--");
+        }
+        gfx_text_vcenter(g, (buf[0] >= '0' && buf[0] <= '9') ? FONT_NUM : FONT_UI, 14,
+                         mx + 8, y + 157, buf, vc, 255, ALIGN_LEFT);
+    }
+
+    /* Primary Start / Stop Button */
+    gfx_round_rect(g, 74, y + 186, 172, 36, 18,
+                   s->st_running ? th->bad : RGB(59, 130, 246), 242, RGB(255, 255, 255), 42);
+    gfx_text_vcenter(g, FONT_UI, 13, 160, y + 204, s->st_running ? "停止测速" : "开始测速",
+                     RGB(255, 255, 255), 255, ALIGN_CENTER);
+    gfx_hit_add(g, 68, y + 182, 184, 44, ACT_SPEEDTEST_TOGGLE, 0);
+    y += 246;
+
+    /* Card 2: Source, Direction & Duration Selector (y=314, h=146) */
+    gfx_glass_card(g, 10, y, 300, 146, 16, 0);
+    gfx_text_vcenter(g, FONT_UI, 11, 20, y + 18, "测速源选择（测速核心按需启动）", th->txt_muted, 235, ALIGN_LEFT);
+    for (int i = 0; i < 4; i++) {
+        int bx = 18 + i * 72;
+        int on = (src_i == i);
+        gfx_round_rect(g, bx, y + 32, 68, 32, 10,
+                       on ? RGB(59, 130, 246) : RGB(255, 255, 255),
+                       on ? 225 : (s->st_running ? 10 : 22),
+                       RGB(255, 255, 255), on ? 48 : 26);
+        gfx_text_vcenter(g, FONT_UI, 12, bx + 34, y + 48, src_lbl[i],
+                         on ? RGB(255, 255, 255) : (s->st_running ? th->txt_muted : th->txt_main),
+                         255, ALIGN_CENTER);
+        if (!s->st_running)
+            gfx_hit_add(g, bx, y + 30, 68, 36, ACT_SPEEDTEST_SELECT, i);
+    }
+
+    gfx_text_vcenter(g, FONT_UI, 11, 20, y + 82, "测速方向与单向时长", th->txt_muted, 235, ALIGN_LEFT);
+    for (int i = 0; i < 3; i++) {
+        int bx = 18 + i * 72;
+        int on = (mode_i == i);
+        gfx_round_rect(g, bx, y + 96, 68, 32, 10,
+                       on ? mint_c : RGB(255, 255, 255),
+                       on ? 195 : (s->st_running ? 10 : 22),
+                       RGB(255, 255, 255), on ? 52 : 26);
+        gfx_text_vcenter(g, FONT_UI, 12, bx + 34, y + 112, mode_lbl[i],
+                         on ? RGB(4, 24, 20) : (s->st_running ? th->txt_muted : th->txt_main),
+                         255, ALIGN_CENTER);
+        if (!s->st_running)
+            gfx_hit_add(g, bx, y + 94, 68, 36, ACT_SPEEDTEST_MODE, i);
+    }
+    {
+        int bx = 18 + 3 * 72;
+        snprintf(buf, sizeof(buf), "%d秒", dur_s);
+        gfx_round_rect(g, bx, y + 96, 68, 32, 10,
+                       RGB(255, 255, 255), s->st_running ? 10 : 28,
+                       RGB(255, 255, 255), 36);
+        gfx_text_vcenter(g, FONT_UI, 12, bx + 34, y + 112, buf,
+                         s->st_running ? th->txt_muted : th->txt_sub, 255, ALIGN_CENTER);
+        if (!s->st_running)
+            gfx_hit_add(g, bx, y + 94, 68, 36, ACT_SPEEDTEST_DUR, 0);
+    }
+
+    return y + 154;
 }
 
 static int draw_sub_traffic(gfx_ctx_t *g, const u60_state_t *s, const gfx_theme_t *th)
@@ -5791,7 +5963,7 @@ static void draw_subpage(gfx_ctx_t *g, ui_nav_t *nv, const u60_state_t *s, uint3
     case SUB_BATTERY:   end_y = draw_sub_battery(g, s, th); break;
     case SUB_CARRIERS:  end_y = draw_sub_carriers(g, s, th); break;
     case SUB_CLIENTS:   end_y = draw_sub_clients(g, s, th); break;
-    case SUB_SPEEDTEST: end_y = draw_sub_speedtest(g, s, th); break;
+    case SUB_SPEEDTEST: end_y = draw_sub_speedtest(g, s, now_ms, th); break;
     case SUB_SMS:        end_y = draw_sub_sms(g, s, nv, th); break;
     case SUB_SMS_DETAIL: end_y = draw_sub_sms_detail(g, s, nv, th); break;
     case SUB_CHARTS:     end_y = draw_sub_charts(g, s, th); break;
@@ -6726,12 +6898,12 @@ static void handle_action(int act, int param, int tap_x, ui_nav_t *nv, u60_state
         break;
     }
     case ACT_APN_PDP: {
-        static const char *const pdp_codes[3] = { "IPV4V6", "IP", "IPV6" };
-        static const char *const pdp_names[3] = { "IPv4/IPv6 双栈", "仅 IPv4", "仅 IPv6" };
-        if (param >= 0 && param < 3) {
+        static const char *const pdp_codes[4] = { "IPV4V6", "IP", "IPV6", "Ethernet" };
+        static const char *const pdp_names[4] = { "IPv4/IPv6 双栈", "仅 IPv4", "仅 IPv6", "Ethernet 二层承载" };
+        if (param >= 0 && param < 4) {
             const char *m = (!strcmp(s->apn_mode, "manual") && s->cfg_apn[0]) ? "manual" : "auto";
             state_act_apn_set(s, m, s->cfg_apn, pdp_codes[param], now_ms);
-            char tmsg[64];
+            char tmsg[80];
             snprintf(tmsg, sizeof(tmsg), "承载协议已设为 %s，正在重拨...", pdp_names[param]);
             show_toast(nv, tmsg, now_ms);
         }
@@ -6852,6 +7024,17 @@ static void handle_action(int act, int param, int tap_x, ui_nav_t *nv, u60_state
         if (state_act_speedtest_select(s, param, now_ms))
             show_toast(nv, "已切换测速源", now_ms);
         break;
+    case ACT_SPEEDTEST_MODE:
+        if (state_act_speedtest_mode(s, param, now_ms))
+            show_toast(nv, "已切换测速方向", now_ms);
+        break;
+    case ACT_SPEEDTEST_DUR:
+        if (state_act_speedtest_dur_cycle(s, now_ms)) {
+            char dbuf[48];
+            snprintf(dbuf, sizeof(dbuf), "测速时长：%d 秒", s->st_dur);
+            show_toast(nv, dbuf, now_ms);
+        }
+        break;
     case ACT_TRAF_QUOTA_STEP: {
         int q = s->quota_gb + param;
         if (q < 0) q = 0;
@@ -6936,7 +7119,12 @@ static void handle_action(int act, int param, int tap_x, ui_nav_t *nv, u60_state
     }
     case ACT_CHG_SUSPEND:
         state_act_chg_suspend_toggle(s);
-        show_toast(nv, s->chg_suspend ? "已启用旁路直供" : "已恢复正常电池充电", now_ms);
+        show_toast(nv, s->chg_suspend ? "已开启硬件旁路直供（停止电池充电）" : "已切换至 100% 标准满充", now_ms);
+        break;
+    case ACT_CHG_POLICY_SET:
+        state_act_chg_policy_set(s, param, now_ms);
+        show_toast(nv, (param == 2) ? "已开启硬件旁路直供（停止电池充电）" :
+                       ((param == 1) ? "已启用 80% 充电保护" : "已切换至 100% 标准满充"), now_ms);
         break;
     case ACT_MOB_RECONNECT:
         if (s->airplane_mode) {
