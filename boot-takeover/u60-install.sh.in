@@ -9,6 +9,7 @@
 #   - 三重防砖回退：首次单次试运行健康后自动转常驻 + 90 秒看门狗回退 + Reset 复位孔强制回原厂
 # ==============================================================================
 set -eu
+umask 022
 
 # >>>>>> 部署发布时将下方地址替换为您的固件托管直链目录 (末尾不带斜杠) <<<<<<
 DEFAULT_BASE_URL="__DEFAULT_BASE_URL__"
@@ -30,6 +31,7 @@ ENABLE_VOICE=1
 AUTO_REBOOT=1
 ASSUME_YES=0
 RESET_CONFIG=0
+PRUNE_OLD_ROOTFS=0
 DO_UNINSTALL=0
 PURGE_DATA=0
 
@@ -53,6 +55,7 @@ usage() {
   --password <PASS>    指定 OpenWrt 网页后台与 SSH 初始密码 (root/admin 同步)
   --no-voice           跳过基带 5G VoNR/VoLTE 语音 NV 解锁 (仅安装路由与小屏系统)
   --reset-config       覆盖升级时不保留旧版 OpenWrt 配置，重新从原厂同步
+  --prune-old          新系统首次启动通过 90 秒健康自检后自动清理上一版回退 rootfs 释放空间
   --no-reboot          安装完成后暂不自动重启
   -y, --yes            非交互静默模式 (未指定密码时默认设为 admin)
   --uninstall          无损卸载引导钩子、还原原厂基带语音 NV 并切回原厂中兴系统
@@ -68,6 +71,7 @@ while [ "$#" -gt 0 ]; do
 		--password)     [ "$#" -ge 2 ] || die "--password 需要参数"; ADMIN_PASS="$2"; shift 2 ;;
 		--no-voice)     ENABLE_VOICE=0; shift ;;
 		--reset-config) RESET_CONFIG=1; shift ;;
+		--prune-old)    PRUNE_OLD_ROOTFS=1; shift ;;
 		--no-reboot)    AUTO_REBOOT=0; shift ;;
 		-y|--yes)       ASSUME_YES=1; shift ;;
 		--uninstall)    DO_UNINSTALL=1; shift ;;
@@ -86,9 +90,19 @@ if [ / -ef "$CUSTOM_BASE/current" ] || [ ! / -ef /proc/1/root ] || [ "${containe
 	[ -d /proc/1/root/etc ] || die "检测到处于容器环境但无法访问 /proc/1/root。"
 	IN_CUSTOM_OPENWRT=1
 	HOST_ROOT="/proc/1/root"
-	# 在运行中的 OpenWrt 容器内在线升级时，切到备用版本槽位避免覆盖/删除当前挂载中的 `/` 根目录 inode
-	_cur_ver="$(readlink "$CUSTOM_BASE/current" 2>/dev/null || :)"
-	if [ "$_cur_ver" = "$CUSTOM_BASE/versions/${VER_NAME}-b" ] || [ / -ef "$CUSTOM_BASE/versions/${VER_NAME}-b" ] 2>/dev/null; then
+fi
+
+# 无论从原厂 WebSSH 还是从运行中的 OpenWrt 升级，只要 current 已存在有效槽位，均自动交替写入 A/B 备用槽位：
+# 既避免覆盖正在挂载的 `/` 根目录，也完整保留上一版可用 rootfs 供看门狗或 `u60-bootctl rollback` 回退。
+_cur_ver="$(readlink "$CUSTOM_BASE/current" 2>/dev/null || :)"
+if [ -n "$_cur_ver" ] && [ -d "$_cur_ver" ]; then
+	if [ "$_cur_ver" = "$CUSTOM_BASE/versions/${VER_NAME}-b" ] || { [ "$IN_CUSTOM_OPENWRT" = "1" ] && [ / -ef "$CUSTOM_BASE/versions/${VER_NAME}-b" ] 2>/dev/null; }; then
+		VER_DIR="$CUSTOM_BASE/versions/${VER_NAME}"
+	else
+		VER_DIR="$CUSTOM_BASE/versions/${VER_NAME}-b"
+	fi
+elif [ "$IN_CUSTOM_OPENWRT" = "1" ]; then
+	if [ / -ef "$CUSTOM_BASE/versions/${VER_NAME}-b" ] 2>/dev/null; then
 		VER_DIR="$CUSTOM_BASE/versions/${VER_NAME}"
 	else
 		VER_DIR="$CUSTOM_BASE/versions/${VER_NAME}-b"
@@ -126,13 +140,19 @@ if [ "$DO_UNINSTALL" = "1" ]; then
 	if [ -d "$STATE_DIR" ]; then
 		echo "stock" > "$STATE_DIR/boot_mode"
 		echo "0" > "$STATE_DIR/boot_fail_count"
-		rm -f "$STATE_DIR/promote_on_healthy"
+		rm -f "$STATE_DIR/promote_on_healthy" "$STATE_DIR/rollback_on_fail" "$STATE_DIR/cleanup_old_rootfs"
 	fi
 
-	# 1. 还原原厂基带 NV 5280 / Thin_UI / IMS / 锁小区配置及原厂 WCNSS_qcom_cfg.ini
-	if [ -s "$STATE_DIR/WCNSS_qcom_cfg.ini.stock" ] && [ -f "${HOST_ROOT}/zteoverlay/etc-upper_a/misc/wifi/WCNSS_qcom_cfg.ini" ]; then
-		cp -f "$STATE_DIR/WCNSS_qcom_cfg.ini.stock" "${HOST_ROOT}/zteoverlay/etc-upper_a/misc/wifi/WCNSS_qcom_cfg.ini" 2>/dev/null || :
-		chmod 0644 "${HOST_ROOT}/zteoverlay/etc-upper_a/misc/wifi/WCNSS_qcom_cfg.ini" 2>/dev/null || :
+	# 1. 还原原厂基带 NV 5280 / Thin_UI / IMS / 锁小区配置及原厂 WCNSS_qcom_cfg.ini (兼容 A/B 双槽位)
+	if [ -s "$STATE_DIR/WCNSS_qcom_cfg.ini.stock" ]; then
+		for _u_ini in \
+			"${HOST_ROOT}/zteoverlay/etc-upper_a/misc/wifi/WCNSS_qcom_cfg.ini" \
+			"${HOST_ROOT}/zteoverlay/etc-upper_b/misc/wifi/WCNSS_qcom_cfg.ini"; do
+			if [ -f "$_u_ini" ]; then
+				cp -f "$STATE_DIR/WCNSS_qcom_cfg.ini.stock" "$_u_ini" 2>/dev/null || :
+				chmod 0644 "$_u_ini" 2>/dev/null || :
+			fi
+		done
 	fi
 	for _qd in "$CUSTOM_BASE/current/usr/libexec/u60-qmi-diag" "/usr/libexec/u60-qmi-diag"; do
 		if [ -x "$_qd" ] && [ -x "$STOCK_LOADER" ]; then
@@ -150,6 +170,28 @@ if [ "$DO_UNINSTALL" = "1" ]; then
 			ok "基带参数还原完成。"
 			break
 		fi
+	done
+
+	# 1b. 若启用过外部内核模块解锁 (sig_enforce=0)，自动还原活动槽位原厂 boot 分区并做全分区 SHA256 回读校验
+	for _py_cand in \
+		"/usr/bin/python3" \
+		"$CUSTOM_BASE/current/usr/bin/python3"; do
+		for _kc_cand in \
+			"/usr/sbin/u60-kmod-ctl" \
+			"$CUSTOM_BASE/current/usr/sbin/u60-kmod-ctl"; do
+			if [ -x "$_py_cand" ] && [ -f "$_kc_cand" ]; then
+				if [ "$_py_cand" = "$CUSTOM_BASE/current/usr/bin/python3" ] && [ -x "$CUSTOM_BASE/current/lib/ld-musl-aarch64.so.1" ]; then
+					info "正在校验并还原原厂 boot 引导分区..."
+					"$CUSTOM_BASE/current/lib/ld-musl-aarch64.so.1" \
+						--library-path "$CUSTOM_BASE/current/usr/lib:$CUSTOM_BASE/current/lib" \
+						"$_py_cand" "$_kc_cand" disable >/dev/null 2>&1 && ok "已验证并恢复原厂 boot 分区。" || :
+				else
+					info "正在校验并还原原厂 boot 引导分区..."
+					"$_py_cand" "$_kc_cand" disable >/dev/null 2>&1 && ok "已验证并恢复原厂 boot 分区。" || :
+				fi
+				break 2
+			fi
+		done
 	done
 
 	# 2. 解除内存态小屏钩子挂载并还原原厂 /etc/rc.common
@@ -213,12 +255,15 @@ fi
 # 检查原厂签名驱动模块 (兼容 5.15-perf 与 $(uname -r) 目录结构)
 find_stock_ko() {
 	_k="$1"
+	_kbase="${KREL%-patched}"
 	for _p in \
 		"${HOST_ROOT}/lib/modules/$_k" \
 		"${HOST_ROOT}/lib/modules/5.15-perf/$_k" \
 		"${HOST_ROOT}/lib/modules/$KREL/$_k" \
+		"${HOST_ROOT}/lib/modules/$_kbase/$_k" \
 		"${HOST_ROOT}/lib/modules/5.15-perf/extra/$_k" \
-		"${HOST_ROOT}/lib/modules/$KREL/extra/$_k"; do
+		"${HOST_ROOT}/lib/modules/$KREL/extra/$_k" \
+		"${HOST_ROOT}/lib/modules/$_kbase/extra/$_k"; do
 		[ -f "$_p" ] && { printf '%s\n' "$_p"; return 0; }
 	done
 	return 1
@@ -254,8 +299,21 @@ for _vreq in \
 	fi
 done
 
-# 检查 /data 分区可写与剩余空间
+# 检查 /data 分区可写与剩余空间（先清理非当前激活且非目标槽位的历史废弃版本目录）
 mkdir -p "$CUSTOM_BASE" || die "/data 分区不可写！"
+if [ -d "$CUSTOM_BASE/versions" ]; then
+	for _vdir in "$CUSTOM_BASE/versions"/*; do
+		[ -e "$_vdir" ] || continue
+		[ "$_vdir" = "$_cur_ver" ] && continue
+		if [ "$IN_CUSTOM_OPENWRT" = "1" ] && [ / -ef "$_vdir" ] 2>/dev/null; then
+			continue
+		fi
+		# 回收即将被本次安装覆盖的目标备用槽位或更早的历史残留目录，保留当前激活槽位不动
+		if [ "$_vdir" = "$VER_DIR" ] || { [ "$_vdir" != "$CUSTOM_BASE/versions/${VER_NAME}" ] && [ "$_vdir" != "$CUSTOM_BASE/versions/${VER_NAME}-b" ]; }; then
+			rm -rf "$_vdir" 2>/dev/null || :
+		fi
+	done
+fi
 AVAIL_KB="$(df -Pk "$CUSTOM_BASE" 2>/dev/null | awk 'NR==2 {print $4}')"
 case "${AVAIL_KB:-0}" in ''|*[!0-9]*) AVAIL_KB=0 ;; esac
 MIN_KB=286720
@@ -368,6 +426,7 @@ tar -xzpf "$SRC_PKG" -C "$STAGE_DIR"
 [ -n "$LOCAL_FILE" ] || rm -f "$TMP_PKG"
 
 [ -x "$STAGE_DIR/rootfs/sbin/procd" ] || die "解压后的 rootfs 缺少 /sbin/procd，安装中止。"
+grep -qa 'PROCD_SUBREAPER' "$STAGE_DIR/rootfs/sbin/procd" || die "解压后的 /sbin/procd 缺少 PROCD_SUBREAPER 补丁，安装中止以防止无法启动。"
 [ -f "$STAGE_DIR/boot/launch-custom.sh" ] || die "解压后的归档缺少引导脚本，安装中止。"
 
 # 安装独立工具与引导脚本
@@ -417,9 +476,14 @@ restore_extra_apks() (
 	[ -r "$old/etc/apk/world" ] || return 0
 	[ -r "$baseline" ] || baseline="$new/usr/share/u60/firmware-apk-world"
 	[ -r "$baseline" ] || return 0
+	# 过滤掉核心基础包，禁止第三方/在线源覆盖定制 procd 与底层网络初始化组件
 	awk 'function name(s) {sub(/[<>=~@].*/, "", s); return s}
 	     FILENAME == ARGV[1] {base[name($0)] = 1; next}
-	     NF && !($0 ~ /^#/) && !(name($0) in base) {print}' \
+	     NF && !($0 ~ /^#/) && !(name($0) in base) {
+		n = name($0)
+		if (n ~ /^(procd|procd-ujail|procd-seccomp|base-files|busybox|netifd|ubox|ubus|uci|dropbear|uhttpd)$/) next
+		print
+	     }' \
 		"$baseline" "$old/etc/apk/world" > "$state/apk-upgrade-world.tmp" 2>/dev/null || return 0
 	mv -f "$state/apk-upgrade-world.tmp" "$state/apk-upgrade-world" 2>/dev/null || return 0
 
@@ -444,10 +508,42 @@ restore_extra_apks() (
 	[ "$#" -gt 0 ] || return 0
 
 	info "检测到 $# 个用户额外安装的 APK 软件包，正在尝试向新系统槽自动恢复..."
+	# 在执行 apk add 前备份定制核心二进制与初始化链接，使用 --no-scripts 避免宿主机/跨槽脚本污染，事后强制还原
+	guard_dir="$new/.u60-apk-guard"
+	rm -rf "$guard_dir"
+	mkdir -p "$guard_dir/sbin" "$guard_dir/etc" "$guard_dir/usr/sbin" "$guard_dir/usr/libexec"
+	for _gf in sbin/procd sbin/reboot sbin/poweroff; do
+		[ -e "$new/$_gf" ] && cp -af "$new/$_gf" "$guard_dir/$_gf" 2>/dev/null || :
+	done
+	[ -d "$new/etc/rc.d" ] && cp -af "$new/etc/rc.d" "$guard_dir/etc/rc.d" 2>/dev/null || :
+	for _gu in "$new"/usr/sbin/u60-* "$new"/usr/libexec/u60-*; do
+		[ -e "$_gu" ] || continue
+		_grel="${_gu#$new/}"
+		cp -af "$_gu" "$guard_dir/$_grel" 2>/dev/null || :
+	done
+
 	loader="$new/lib/ld-musl-aarch64.so.1"
-	if [ -x "$loader" ] && [ -x "$new/usr/bin/apk" ] && \
-	   "$loader" --library-path "$new/usr/lib:$new/lib" "$new/usr/bin/apk" \
-	       --root "$new" -U --timeout 20 add -- "$@"; then
+	apk_rc=1
+	if [ -x "$loader" ] && [ -x "$new/usr/bin/apk" ]; then
+		"$loader" --library-path "$new/usr/lib:$new/lib" "$new/usr/bin/apk" \
+			--root "$new" -U --no-scripts --timeout 20 add -- "$@" && apk_rc=0
+	fi
+
+	# 无论 apk add 成功或失败，无条件还原受保护的 U60 核心二进制与开机启动项
+	for _gf in sbin/procd sbin/reboot sbin/poweroff; do
+		[ -e "$guard_dir/$_gf" ] && cp -af "$guard_dir/$_gf" "$new/$_gf" 2>/dev/null || :
+	done
+	if [ -d "$guard_dir/etc/rc.d" ]; then
+		cp -af "$guard_dir/etc/rc.d/." "$new/etc/rc.d/" 2>/dev/null || :
+	fi
+	for _gu in "$guard_dir"/usr/sbin/u60-* "$guard_dir"/usr/libexec/u60-*; do
+		[ -e "$_gu" ] || continue
+		_grel="${_gu#$guard_dir/}"
+		cp -af "$_gu" "$new/$_grel" 2>/dev/null || :
+	done
+	rm -rf "$guard_dir"
+
+	if [ "$apk_rc" = "0" ]; then
 		rm -f "$state/apk-upgrade-world" 2>/dev/null || :
 		ok "已自动恢复 $# 个额外安装的 APK 软件包。"
 	else
@@ -623,26 +719,38 @@ chmod 0600 "$NEW_ROOT/etc/dropbear/dropbear_ed25519_host_key"
 cp -pf "$NEW_ROOT/etc/dropbear/dropbear_ed25519_host_key" "$STATE_DIR/dropbear_ed25519_host_key"
 chmod 0600 "$STATE_DIR/dropbear_ed25519_host_key"
 
-# 原子切换 rootfs 版本目录
+# 切换槽位前二次校验核心 procd 与基础配置文件，杜绝半残槽位被激活
+[ -x "$NEW_ROOT/sbin/procd" ] && grep -qa 'PROCD_SUBREAPER' "$NEW_ROOT/sbin/procd" || \
+	die "新系统槽 /sbin/procd 校验失败（缺少 PROCD_SUBREAPER），已保留原槽位不变！"
+for _rcfg in etc/config/network etc/config/dropbear etc/config/uhttpd; do
+	[ -s "$NEW_ROOT/$_rcfg" ] || die "新系统槽核心配置缺失: /$_rcfg，已保留原槽位不变！"
+done
+
+# 原子切换 rootfs 版本目录（默认完整保留上一版 rootfs 作为回退槽位）
 _prev=""
+rm -f "$STATE_DIR/cleanup_old_rootfs" "$STATE_DIR/rollback_on_fail"
 if [ -L "$CUSTOM_BASE/current" ]; then
 	_prev="$(readlink "$CUSTOM_BASE/current" 2>/dev/null || :)"
-	[ -n "$_prev" ] && [ "$_prev" != "$VER_DIR" ] && echo "$_prev" > "$STATE_DIR/previous_rootfs"
 fi
 rm -rf "${VER_DIR}.old"
 if [ -d "$VER_DIR" ] && ! { [ "$IN_CUSTOM_OPENWRT" = "1" ] && [ / -ef "$VER_DIR" ] 2>/dev/null; }; then
 	mv "$VER_DIR" "${VER_DIR}.old"
 fi
 mv "$NEW_ROOT" "$VER_DIR"
+chmod 0755 "$CUSTOM_BASE" "$CUSTOM_BASE/versions" "$VER_DIR" 2>/dev/null || :
 ln -sfn "$VER_DIR" "$CUSTOM_BASE/current"
 rm -rf "${VER_DIR}.old" "$STAGE_DIR"
-if [ -n "$_prev" ] && [ "$_prev" != "$VER_DIR" ] && [ -d "$_prev" ]; then
-	if [ "$IN_CUSTOM_OPENWRT" = "1" ] && [ / -ef "$_prev" ] 2>/dev/null; then
+if [ -n "$_prev" ] && [ "$_prev" != "$VER_DIR" ] && [ -x "$_prev/sbin/procd" ]; then
+	echo "$_prev" > "$STATE_DIR/previous_rootfs"
+	touch "$STATE_DIR/rollback_on_fail"
+	POST_AVAIL_KB="$(df -Pk "$CUSTOM_BASE" 2>/dev/null | awk 'NR==2 {print $4}')"
+	case "${POST_AVAIL_KB:-0}" in ''|*[!0-9]*) POST_AVAIL_KB=0 ;; esac
+	if [ "$PRUNE_OLD_ROOTFS" = "1" ] || { [ "$POST_AVAIL_KB" -gt 0 ] && [ "$POST_AVAIL_KB" -lt 65536 ]; }; then
+		# 仅在用户显式指定 --prune-old 或 /data 剩余空间低于 64 MB 时，延后至新系统通过 90 秒健康检查后再回收旧槽位
 		echo "$_prev" > "$STATE_DIR/cleanup_old_rootfs"
+		info "已记录回退槽位 $_prev（将在新系统首次启动通过 90 秒健康检查后回收旧槽位空间）。"
 	else
-		case "$_prev" in
-			"$CUSTOM_BASE/versions/"*) rm -rf "$_prev" ;;
-		esac
+		ok "已保留上一版系统回退槽位 ($_prev)，支持升级异常自动回退或随时执行 u60-bootctl rollback。"
 	fi
 fi
 

@@ -55,8 +55,17 @@ function qciDesc(qci) {
 	return '网络动态分配';
 }
 
+var lastWebBeatMs = 0;
+function touchWebActive() {
+	var now = Date.now();
+	if (now - lastWebBeatMs < 6000) return;
+	lastWebBeatMs = now;
+	fs.write('/tmp/u60-web.active', String(Math.floor(now / 1000)) + '\n').catch(function() {});
+}
+
 return view.extend({
 	load: function() {
+		touchWebActive();
 		return L.resolveDefault(fs.read('/tmp/u60-state.json'), '{}').then(function(raw) {
 			try { return JSON.parse(raw || '{}'); }
 			catch (e) { return {}; }
@@ -104,7 +113,7 @@ return view.extend({
 		var tMainCol    = tIsRed ? '#ef4444' : '#3b82f6';
 
 		root.appendChild(E('div', {
-			'style': 'padding:20px 22px;border-radius:14px;background:linear-gradient(135deg, rgba(79,70,229,0.16), rgba(14,165,233,0.12));border:1px solid rgba(99,102,241,0.28);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;'
+			'style': 'padding:20px 22px;border-radius:14px;background-color:var(--surface-raised, var(--surface-color, rgba(148,163,184,0.06)));background-image:linear-gradient(135deg, rgba(79,70,229,0.14), rgba(14,165,233,0.10));border:1px solid rgba(99,102,241,0.28);box-shadow:var(--section-shadow, 0 4px 12px rgba(15,23,42,0.04));display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;'
 		}, [
 			E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;' }, [
 				E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
@@ -115,6 +124,9 @@ return view.extend({
 					(!airMode && m.roaming) ? E('span', {
 						'style': 'padding:2px 8px;border-radius:6px;font-size:12px;font-weight:800;background:rgba(245,158,11,0.18);border:1px solid rgba(245,158,11,0.5);color:#f59e0b;'
 					}, [ 'R' ]) : '',
+					(!airMode && m.hst_mode) ? E('span', {
+						'style': 'padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;background:rgba(14,165,233,0.18);border:1px solid rgba(56,189,248,0.55);color:#0ea5e9;'
+					}, [ '高铁模式工作中' + (m.hst_5g && m.hst_lte ? ' (5G+4G)' : (m.hst_5g ? ' (5G)' : (m.hst_lte ? ' (4G)' : ''))) ]) : '',
 					(!airMode && opBadges.length) ? E('span', {
 						'style': 'padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;background:rgba(59,130,246,0.14);border:1px solid rgba(59,130,246,0.32);'
 					}, [ opBadges.join(' · ') ]) : '',
@@ -210,24 +222,41 @@ return view.extend({
 		var caTbl = E('table', { 'class': 'table' }, [
 			E('tr', { 'class': 'tr table-titles' }, [
 				E('th', { 'class': 'th' }, [ '载波类型' ]),
-				E('th', { 'class': 'th' }, [ '接入制式' ]),
+				E('th', { 'class': 'th' }, [ 'PCI' ]),
 				E('th', { 'class': 'th' }, [ '工作频段' ]),
 				E('th', { 'class': 'th' }, [ '频点 (ARFCN)' ]),
-				E('th', { 'class': 'th' }, [ '信道带宽' ])
+				E('th', { 'class': 'th' }, [ '信道带宽' ]),
+				E('th', { 'class': 'th' }, [ 'RSRP' ]),
+				E('th', { 'class': 'th' }, [ 'RSRQ' ]),
+				E('th', { 'class': 'th' }, [ 'SINR' ]),
+				E('th', { 'class': 'th' }, [ 'RSSI' ])
 			])
 		]);
 		if (carriers.length === 0) {
 			caTbl.appendChild(E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td', 'colspan': '5' }, [ '当前无活动载波数据' ])
+				E('td', { 'class': 'td', 'colspan': '9' }, [ '当前无活动载波数据' ])
 			]));
 		} else {
+			var fmtSig = function(v, unit) {
+				if (v === null || v === undefined || v === '' || !isFinite(Number(v))) return '--';
+				var n = Math.round(Number(v) * 10) / 10;
+				return (Number.isInteger(n) ? String(n) : n.toFixed(1)) + (unit ? (' ' + unit) : '');
+			};
 			carriers.forEach(function(c, idx) {
+				var isDormantScc = (idx > 0 && (Number(c.state) === 1 || (c.rsrp != null && Number(c.rsrp) <= -140)));
+				var roleLbl = (idx === 0)
+					? 'PCC 主载波'
+					: ('SCC' + (idx - 1) + ' 辅载波' + (Number(c.state) === 2 ? ' (激活)' : (isDormantScc ? ' (未激活)' : '')));
 				caTbl.appendChild(E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td' }, [ idx === 0 ? 'PCC 主载波' : ('SCC' + idx + ' 辅载波') ]),
-					E('td', { 'class': 'td' }, [ (c.rat || '').toUpperCase() ]),
-					E('td', { 'class': 'td', 'style': 'font-weight:700;' }, [ c.band || '--' ]),
+					E('td', { 'class': 'td', 'style': 'font-weight:600;' }, [ roleLbl ]),
+					E('td', { 'class': 'td' }, [ (c.pci != null && c.pci !== '') ? String(c.pci) : '--' ]),
+					E('td', { 'class': 'td', 'style': 'font-weight:700;' }, [ (c.band || '--').toUpperCase() ]),
 					E('td', { 'class': 'td' }, [ String(c.arfcn || '--') ]),
-					E('td', { 'class': 'td' }, [ (c.bandwidth_mhz ? c.bandwidth_mhz + ' MHz' : '--') ])
+					E('td', { 'class': 'td' }, [ (c.bandwidth_mhz ? c.bandwidth_mhz + ' MHz' : '--') ]),
+					E('td', { 'class': 'td', 'style': isDormantScc ? 'opacity:0.65;' : '' }, [ isDormantScc ? '未激活' : fmtSig(c.rsrp, 'dBm') ]),
+					E('td', { 'class': 'td' }, [ isDormantScc ? '--' : fmtSig(c.rsrq, 'dB') ]),
+					E('td', { 'class': 'td' }, [ isDormantScc ? '--' : fmtSig(c.sinr, 'dB') ]),
+					E('td', { 'class': 'td' }, [ isDormantScc ? '--' : fmtSig(c.rssi, 'dBm') ])
 				]));
 			});
 		}
@@ -239,9 +268,15 @@ return view.extend({
 			E('h3', {}, [ 'SIM 卡 · 设备信息 · 电源与温控' ])
 		]);
 		var rcm = Number((p.rev_chg_mode != null ? p.rev_chg_mode : p.reverse_charge_mode) || 0);
+		var cpol = Number((p.chg_policy != null ? p.chg_policy : p.charge_policy) || 0);
+		var directLbl = (cpol === 2)
+			? '旁路直供（USB 零电流直供电）'
+			: ((cpol === 1 || Number(p.zte_customer_mode || 1) === 2)
+				? '旁路直供（80% 久充保护）'
+				: ((p.battery_pct != null && p.battery_pct >= 100) ? '已充满（USB 直供保电）' : '旁路直供（充电保护）'));
 		var pModeMap = {
 			'otg': (rcm === 2) ? '18W 快充供电' : '反向供电 (OTG)',
-			'direct': '旁路直供（充电保护）',
+			'direct': directLbl,
 			'charging': '正在充电',
 			'battery': '电池供电'
 		};
@@ -251,6 +286,7 @@ return view.extend({
 			[ '设备识别码 (IMEI)', (m.imei || '--') + (m.original_imei && m.imei !== m.original_imei ? '（已修改，出厂备份：' + m.original_imei + '）' : '') ],
 			[ 'SIM 卡标识 (ICCID / IMSI)', 'ICCID: ' + (m.iccid || '--') + '  ·  IMSI: ' + (m.imsi || '--') ],
 			[ '网络制式策略', ({ 'auto': '自动 (5G/4G/3G)', '5g_4g': '5G / 4G 自动切换', '5g_sa': '仅 5G SA 独立组网', '4g_only': '仅 4G LTE' })[m.mode_pref] || (m.mode_pref || '自动') ],
+			[ '高铁抗多普勒模式', airMode ? '射频已关闭' : (m.hst_mode ? ('工作中（基带自动触发 · ' + (m.hst_5g && m.hst_lte ? '5G+4G' : (m.hst_5g ? '5G NR' : '4G LTE')) + '）') : '待命（SDX75 基带自动检测触发）') ],
 			[ '电源与供电状态', (p.battery_pct != null ? p.battery_pct + '%' : '--') + ' · ' + (pModeMap[p.mode] || p.status || '') + ' · 电压 ' + (p.voltage_mv || 0) + ' mV · 功率 ' + (p.power_w || 0) + ' W' ],
 			[ '硬件温度监测', '处理器 ' + (p.temp_cpu_c || '--') + ' °C  ·  基带射频 ' + (p.temp_mdm_c || '--') + ' °C  ·  电池 ' + (p.temp_bat_c || '--') + ' °C' ]
 		];
@@ -277,7 +313,7 @@ return view.extend({
 		var usedDirty = false;
 
 		var trafFormSec = E('div', { 'class': 'cbi-section', 'style': 'padding:18px;margin-top:16px;' }, [
-			E('h3', { 'style': 'margin-top:0;' }, [ '流量统计与限额预警设置（与机身屏幕同步）' ]),
+			E('h3', { 'style': 'margin-top:0;padding:0;background:transparent;border:none;border-radius:0;box-shadow:none;' }, [ '流量统计与限额预警设置（与机身屏幕同步）' ]),
 			E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit, minmax(190px, 1fr));gap:12px;' }, [
 				E('div', {}, [
 					E('label', { 'style': 'display:block;font-size:12px;font-weight:600;margin-bottom:4px;' }, [ '月度流量限额 (GB，0 为不限额)' ]),
@@ -355,6 +391,7 @@ return view.extend({
 
 		var self = this;
 		poll.add(function() {
+			touchWebActive();
 			return L.resolveDefault(fs.read('/tmp/u60-state.json'), '{}').then(function(raw) {
 				var st = {};
 				try { st = JSON.parse(raw || '{}'); } catch (e) {}

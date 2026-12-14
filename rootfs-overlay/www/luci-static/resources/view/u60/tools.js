@@ -68,13 +68,18 @@ var TOOLS_CSS = [
 	'.ut-tabs::-webkit-scrollbar { display: none; }',
 	'.ut-tab-btn {',
 	'  appearance: none;',
-	'  background: transparent;',
-	'  border: none;',
-	'  border-bottom: 2.5px solid transparent;',
+	'  height: 100% !important;',
+	'  min-height: 0 !important;',
+	'  background: transparent !important;',
+	'  border: none !important;',
+	'  border-bottom: 2.5px solid transparent !important;',
+	'  border-radius: 0 !important;',
+	'  box-shadow: none !important;',
 	'  color: var(--ut-muted);',
 	'  font-size: 14px;',
 	'  font-weight: 600;',
-	'  padding: 0 18px;',
+	'  line-height: 1.2 !important;',
+	'  padding: 0 18px !important;',
 	'  cursor: pointer;',
 	'  display: inline-flex;',
 	'  align-items: center;',
@@ -82,10 +87,10 @@ var TOOLS_CSS = [
 	'  white-space: nowrap;',
 	'  transition: color 0.15s ease, border-color 0.15s ease;',
 	'}',
-	'.ut-tab-btn:hover { color: var(--ut-text); }',
+	'.ut-tab-btn:hover { color: var(--ut-text); background: transparent !important; }',
 	'.ut-tab-btn.is-active {',
-	'  color: var(--ut-text);',
-	'  border-bottom-color: var(--ut-primary);',
+	'  color: var(--ut-text) !important;',
+	'  border-bottom-color: var(--ut-primary) !important;',
 	'}',
 	'.ut-tab-badge {',
 	'  display: inline-flex;',
@@ -129,10 +134,19 @@ var TOOLS_CSS = [
 	'  flex-wrap: wrap;',
 	'  gap: 12px;',
 	'}',
+	'#u60-tools-app h2, #u60-tools-app h3,',
+	'#u60-tools-app .ut-page-title, #u60-tools-app .ut-card-title {',
+	'  padding: 0 !important;',
+	'  background: transparent !important;',
+	'  border: none !important;',
+	'  border-radius: 0 !important;',
+	'  box-shadow: none !important;',
+	'}',
 	'.ut-page-title {',
 	'  margin: 0 0 4px 0;',
 	'  font-size: 20px;',
 	'  font-weight: 700;',
+	'  line-height: 1.35;',
 	'  color: var(--ut-text);',
 	'  letter-spacing: -0.01em;',
 	'}',
@@ -152,6 +166,7 @@ var TOOLS_CSS = [
 	'  margin: 0;',
 	'  font-size: 15.5px;',
 	'  font-weight: 700;',
+	'  line-height: 1.35;',
 	'  color: var(--ut-text);',
 	'}',
 	'.ut-card-desc {',
@@ -177,16 +192,18 @@ var TOOLS_CSS = [
 	'#u60-tools-app.ut-dark .ut-pill.is-amber { color: #fbbf24; }',
 	'.ut-pill.is-red { background: #ef4444; border-color: #ef4444; color: #fff; }',
 	'.ut-pill.is-blue { background: rgba(2, 132, 199, 0.12); border-color: rgba(2, 132, 199, 0.3); color: var(--ut-primary); }',
-	'.ut-btn {',
+	'#u60-tools-app .ut-btn {',
 	'  appearance: none;',
-	'  height: 38px;',
-	'  padding: 0 15px;',
-	'  border-radius: 10px;',
-	'  border: 1px solid var(--ut-border-strong);',
-	'  background: var(--ut-card);',
-	'  color: var(--ut-text);',
-	'  font-size: 13px;',
-	'  font-weight: 600;',
+	'  height: 38px !important;',
+	'  min-height: 38px !important;',
+	'  padding: 0 15px !important;',
+	'  border-radius: 10px !important;',
+	'  border: 1px solid var(--ut-border-strong) !important;',
+	'  background: var(--ut-card) !important;',
+	'  color: var(--ut-text) !important;',
+	'  font-size: 13px !important;',
+	'  font-weight: 600 !important;',
+	'  line-height: 1.2 !important;',
 	'  display: inline-flex;',
 	'  align-items: center;',
 	'  justify-content: center;',
@@ -195,29 +212,40 @@ var TOOLS_CSS = [
 	'  white-space: nowrap;',
 	'  transition: all 0.14s ease;',
 	'}',
-	'.ut-btn:hover { background: var(--ut-hover); }',
-	'.ut-btn:active { transform: scale(0.98); }',
-	'.ut-btn:disabled { opacity: 0.5; cursor: not-allowed; }',
-	'.ut-btn-sm { height: 30px; padding: 0 11px; font-size: 12px; border-radius: 8px; }',
-	'.ut-btn-primary { background: var(--ut-primary); border-color: var(--ut-primary); color: #fff; }',
-	'.ut-btn-primary:hover { background: var(--ut-primary-hover); border-color: var(--ut-primary-hover); }',
-	'.ut-btn-danger { background: rgba(239, 68, 68, 0.09); border-color: rgba(239, 68, 68, 0.28); color: var(--ut-red); }',
-	'.ut-btn-danger:hover { background: var(--ut-red); border-color: var(--ut-red); color: #fff; }',
+	'#u60-tools-app .ut-btn:hover { background: var(--ut-hover) !important; }',
+	'#u60-tools-app .ut-btn:active { transform: scale(0.98); }',
+	'#u60-tools-app .ut-btn:disabled { opacity: 0.5; cursor: not-allowed; }',
+	'#u60-tools-app .ut-btn.ut-btn-sm { height: 30px !important; min-height: 30px !important; padding: 0 11px !important; font-size: 12px !important; border-radius: 8px !important; }',
+	'#u60-tools-app .ut-btn.ut-btn-primary { background: var(--ut-primary) !important; border-color: var(--ut-primary) !important; color: #fff !important; }',
+	'#u60-tools-app .ut-btn.ut-btn-primary:hover { background: var(--ut-primary-hover) !important; border-color: var(--ut-primary-hover) !important; }',
+	'#u60-tools-app .ut-btn.ut-btn-danger { background: rgba(239, 68, 68, 0.09) !important; border-color: rgba(239, 68, 68, 0.28) !important; color: var(--ut-red) !important; }',
+	'#u60-tools-app .ut-btn.ut-btn-danger:hover { background: var(--ut-red) !important; border-color: var(--ut-red) !important; color: #fff !important; }',
 	'.ut-input, .ut-select, .ut-textarea {',
 	'  width: 100% !important;',
 	'  max-width: none !important;',
 	'  border: 1px solid var(--ut-border-strong) !important;',
-	'  background: var(--ut-card-sub) !important;',
+	'  background-color: var(--ut-card-sub) !important;',
 	'  color: var(--ut-text) !important;',
 	'  border-radius: 10px !important;',
 	'  padding: 0 13px !important;',
 	'  height: 40px !important;',
 	'  font-size: 13.5px !important;',
+	'  line-height: 1.35 !important;',
 	'  outline: none !important;',
 	'  box-shadow: none !important;',
-	'  transition: border-color 0.15s ease, background 0.15s ease;',
+	'  transition: border-color 0.15s ease, background-color 0.15s ease;',
 	'}',
-	'.ut-select { padding-right: 28px !important; cursor: pointer; }',
+	'.ut-input, .ut-textarea { background-image: none !important; }',
+	'.ut-select {',
+	'  appearance: none !important;',
+	'  -webkit-appearance: none !important;',
+	'  padding: 0 30px 0 11px !important;',
+	'  cursor: pointer;',
+	'  background-image: url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'14\' height=\'14\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%2394a3b8\' stroke-width=\'2.4\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E") !important;',
+	'  background-repeat: no-repeat !important;',
+	'  background-position: right 10px center !important;',
+	'  background-size: 14px 14px !important;',
+	'}',
 	'.ut-textarea {',
 	'  height: auto !important;',
 	'  min-height: 96px !important;',
@@ -227,7 +255,7 @@ var TOOLS_CSS = [
 	'}',
 	'.ut-input:focus, .ut-select:focus, .ut-textarea:focus {',
 	'  border-color: var(--ut-primary) !important;',
-	'  background: var(--ut-card) !important;',
+	'  background-color: var(--ut-card) !important;',
 	'}',
 	'.ut-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important; font-size: 13px !important; }',
 	'.ut-label {',
@@ -253,7 +281,8 @@ var TOOLS_CSS = [
 	'  cursor: pointer;',
 	'  margin: 0;',
 	'}',
-	'.ut-switch input { opacity: 0; width: 0; height: 0; position: absolute; }',
+	'#u60-tools-app .ut-switch input[type="checkbox"] { opacity: 0 !important; width: 0 !important; height: 0 !important; min-height: 0 !important; position: absolute !important; top: 0 !important; right: 0 !important; margin: 0 !important; padding: 0 !important; pointer-events: none; }',
+	'#u60-tools-app input[type="radio"] { width: 16px !important; height: 16px !important; min-height: 0 !important; padding: 0 !important; margin: 0 !important; position: static !important; top: auto !important; right: auto !important; accent-color: var(--ut-primary); cursor: pointer; }',
 	'.ut-slider {',
 	'  position: absolute;',
 	'  inset: 0;',
@@ -292,32 +321,42 @@ var TOOLS_CSS = [
 	'  display: grid;',
 	'  grid-template-columns: repeat(4, minmax(0, 1fr));',
 	'  gap: 12px;',
+	'  align-items: stretch;',
+	'}',
+	'@media (max-width: 1180px) {',
+	'  .ut-chan-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }',
 	'}',
 	'@media (max-width: 1024px) {',
 	'  .ut-sms-grid, .ut-two-col { grid-template-columns: 1fr; }',
-	'  .ut-chan-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }',
 	'}',
 	'@media (max-width: 560px) {',
 	'  .ut-chan-grid { grid-template-columns: 1fr; }',
 	'}',
-	'.ut-chan-card {',
+	'#u60-tools-app .ut-chan-card {',
 	'  appearance: none;',
 	'  text-align: left;',
-	'  padding: 14px 16px;',
-	'  border-radius: 14px;',
-	'  border: 1.5px solid var(--ut-border-strong);',
-	'  background: var(--ut-card-sub);',
-	'  color: var(--ut-text);',
+	'  height: auto !important;',
+	'  min-height: 76px;',
+	'  padding: 14px 16px !important;',
+	'  border-radius: 14px !important;',
+	'  border: 1.5px solid var(--ut-border-strong) !important;',
+	'  background: var(--ut-card-sub) !important;',
+	'  color: var(--ut-text) !important;',
 	'  cursor: pointer;',
+	'  user-select: none;',
 	'  display: flex;',
 	'  flex-direction: column;',
-	'  gap: 5px;',
-	'  transition: all 0.15s ease;',
+	'  justify-content: space-between;',
+	'  gap: 6px;',
+	'  line-height: 1.4 !important;',
+	'  white-space: normal !important;',
+	'  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;',
 	'}',
-	'.ut-chan-card:hover { border-color: var(--ut-primary); }',
-	'.ut-chan-card.is-selected {',
-	'  background: var(--ut-tint-bg);',
-	'  border-color: var(--ut-primary);',
+	'#u60-tools-app .ut-chan-card:hover { border-color: var(--ut-primary) !important; }',
+	'#u60-tools-app .ut-chan-card.is-selected {',
+	'  background: var(--ut-tint-bg) !important;',
+	'  border-color: var(--ut-primary) !important;',
+	'  box-shadow: 0 0 0 1px rgba(14, 165, 233, 0.14);',
 	'}',
 	'.ut-switch-row {',
 	'  display: flex;',
@@ -329,20 +368,23 @@ var TOOLS_CSS = [
 	'}',
 	'.ut-switch-row:first-child { padding-top: 4px; }',
 	'.ut-switch-row:last-child { border-bottom: none; padding-bottom: 2px; }',
-	'.ut-chip {',
+	'#u60-tools-app .ut-chip {',
 	'  appearance: none;',
-	'  padding: 5px 12px;',
-	'  border-radius: 999px;',
-	'  font-size: 12px;',
-	'  font-weight: 600;',
-	'  border: 1px solid var(--ut-border-strong);',
-	'  background: var(--ut-card-sub);',
-	'  color: var(--ut-muted);',
+	'  height: auto !important;',
+	'  min-height: 0 !important;',
+	'  padding: 5px 12px !important;',
+	'  border-radius: 999px !important;',
+	'  font-size: 12px !important;',
+	'  font-weight: 600 !important;',
+	'  line-height: 1.35 !important;',
+	'  border: 1px solid var(--ut-border-strong) !important;',
+	'  background: var(--ut-card-sub) !important;',
+	'  color: var(--ut-muted) !important;',
 	'  cursor: pointer;',
 	'  transition: all 0.14s ease;',
 	'}',
-	'.ut-chip:hover { color: var(--ut-text); border-color: var(--ut-primary); }',
-	'.ut-chip.is-active { background: var(--ut-primary); border-color: var(--ut-primary); color: #fff; }',
+	'#u60-tools-app .ut-chip:hover { color: var(--ut-text) !important; border-color: var(--ut-primary) !important; }',
+	'#u60-tools-app .ut-chip.is-active { background: var(--ut-primary) !important; border-color: var(--ut-primary) !important; color: #fff !important; }',
 	'.ut-sms-item {',
 	'  padding: 14px 16px;',
 	'  border-radius: 14px;',
@@ -359,21 +401,25 @@ var TOOLS_CSS = [
 	'  border-left: 4px solid var(--ut-primary);',
 	'  cursor: pointer;',
 	'}',
-	'.ut-otp-btn {',
+	'#u60-tools-app .ut-otp-btn {',
 	'  appearance: none;',
+	'  height: auto !important;',
+	'  min-height: 0 !important;',
 	'  display: inline-flex;',
 	'  align-items: center;',
 	'  gap: 5px;',
-	'  padding: 3px 10px;',
-	'  border-radius: 999px;',
-	'  border: 1px solid rgba(16, 185, 129, 0.35);',
-	'  background: rgba(16, 185, 129, 0.12);',
-	'  color: #10b981;',
-	'  font-size: 12px;',
-	'  font-weight: 700;',
+	'  padding: 3px 10px !important;',
+	'  border-radius: 999px !important;',
+	'  border: 1px solid rgba(16, 185, 129, 0.35) !important;',
+	'  background: rgba(16, 185, 129, 0.12) !important;',
+	'  color: #10b981 !important;',
+	'  font-size: 12px !important;',
+	'  font-weight: 700 !important;',
+	'  line-height: 1.35 !important;',
 	'  cursor: pointer;',
 	'}',
-	'.ut-otp-btn:hover { background: #10b981; color: #fff; }',
+	'#u60-tools-app .ut-otp-btn:hover { background: #10b981 !important; color: #fff !important; }',
+	'#u60-tools-app .ut-term-bar button { height: auto !important; min-height: 0 !important; line-height: 1.35 !important; }',
 	'.ut-term-win {',
 	'  border-radius: 14px;',
 	'  overflow: hidden;',
@@ -1323,15 +1369,22 @@ return view.extend({
 		};
 
 		var makeChanSelectorCard = function(key, title, desc, isOn, hasVal) {
-			return E('button', {
+			return E('div', {
 				'id': 'u60-ch-tab-' + key,
-				'type': 'button',
+				'role': 'button',
+				'tabindex': '0',
 				'class': 'ut-chan-card' + (key === initChan ? ' is-selected' : ''),
-				'click': function() { switchChanCard(key); }
+				'click': function() { switchChanCard(key); },
+				'keydown': function(ev) {
+					if (ev.key === 'Enter' || ev.key === ' ') {
+						ev.preventDefault();
+						switchChanCard(key);
+					}
+				}
 			}, [
-				E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;width:100%;gap:6px;' }, [
-					E('span', { 'style': 'font-size:14px;font-weight:700;' }, [ title ]),
-					E('span', { 'style': 'display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;' }, [
+				E('div', { 'style': 'display:flex;justify-content:space-between;align-items:flex-start;width:100%;gap:8px;' }, [
+					E('span', { 'style': 'font-size:14px;font-weight:700;line-height:1.35;min-width:0;' }, [ title ]),
+					E('span', { 'style': 'display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;white-space:nowrap;flex-shrink:0;padding-top:1px;' }, [
 						E('span', {
 							'id': 'u60-ch-dot-' + key,
 							'class': 'ut-dot',
@@ -1343,7 +1396,7 @@ return view.extend({
 						}, [ isOn ? '已启用' : (hasVal ? '已填待启用' : '未配置') ])
 					])
 				]),
-				E('span', { 'style': 'font-size:12px;color:var(--ut-muted);line-height:1.4;' }, [ desc ])
+				E('span', { 'style': 'font-size:12px;color:var(--ut-muted);line-height:1.45;' }, [ desc ])
 			]);
 		};
 
@@ -1412,7 +1465,7 @@ return view.extend({
 				E('div', { 'class': 'ut-chan-grid' }, [
 					makeChanSelectorCard('wecom', '企业微信', '群机器人 Webhook · 兼容微信插件', !!(bcfg.wecom_enabled && bcfg.wecom_webhook), !!bcfg.wecom_webhook),
 					makeChanSelectorCard('tg', 'Telegram', 'TG Bot 推送 · 验证码一键复制', !!(bcfg.tg_enabled && bcfg.tg_bot_token && bcfg.tg_chat_id), !!(bcfg.tg_bot_token && bcfg.tg_chat_id)),
-					makeChanSelectorCard('webhook', '自定义 curl / Webhook', '钉钉 · 飞书 · Server酱 · 自建接口', !!(bcfg.webhook_enabled && bcfg.webhook_url), !!bcfg.webhook_url),
+					makeChanSelectorCard('webhook', '自定义 Webhook', '支持 curl · 钉钉 · 飞书 · 自建接口', !!(bcfg.webhook_enabled && bcfg.webhook_url), !!bcfg.webhook_url),
 					makeChanSelectorCard('bark', 'iOS Bark', '苹果 APNs 推送 · 自动复制验证码', !!(bcfg.bark_enabled !== false && bcfg.device_key), !!bcfg.device_key)
 				]),
 
@@ -1573,7 +1626,7 @@ return view.extend({
 						]),
 						E('button', { 'type': 'button', 'class': 'ut-btn ut-btn-sm', 'click': function() { runSingleChanTest('bark', 'iOS Bark'); } }, [ '单独测试 Bark' ])
 					]),
-					E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit, minmax(210px, 1fr));gap:14px;' }, [
+					E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit, minmax(238px, 1fr));gap:14px;' }, [
 						E('div', {}, [
 							E('label', { 'class': 'ut-label' }, [ 'Bark Device Key（多设备逗号分隔）' ]),
 							E('input', {
@@ -1606,7 +1659,7 @@ return view.extend({
 						]),
 						E('div', {}, [
 							E('label', { 'class': 'ut-label' }, [ '提示音与通知分组' ]),
-							E('div', { 'style': 'display:grid;grid-template-columns:1fr 118px;gap:8px;' }, [
+							E('div', { 'style': 'display:grid;grid-template-columns:minmax(122px, 1.15fr) minmax(104px, 1fr);gap:8px;' }, [
 								E('select', { 'id': 'u60-bark-sound', 'class': 'ut-select' }, [
 									E('option', { 'value': '', 'selected': !bcfg.sound ? '' : null }, [ '默认提示音' ]),
 									E('option', { 'value': 'bell', 'selected': bcfg.sound === 'bell' ? '' : null }, [ 'Bell' ]),
@@ -1788,15 +1841,11 @@ return view.extend({
 		body.appendChild(paneAt);
 
 		// =====================================================================
-		// PANE 4: 设备与测速源 (IMEI + LCD Speedtest Nodes)
+		// PANE 4: 设备与测速引擎 (IMEI + Better-Speedtest Small-Screen Defaults)
 		// =====================================================================
-		var defNodes = [
-			{ name: '米哈游 CDN', url: 'https://autopatchcn.yuanshen.com/client_app/download/pc_zip/20211117173857_8JkfDHNPmqKi67qR/YuanShen_2.3.0.zip' },
-			{ name: '腾讯云 CDN', url: 'https://dldir1.qq.com/qqfile/qq/PCQQ9.7.17/QQ9.7.17.29230.exe' },
-			{ name: 'Cloudflare', url: 'https://speed.cloudflare.com/__down?bytes=200000000' }
-		];
-		var curNodes = (spdtObj.nodes && spdtObj.nodes.length === 3) ? spdtObj.nodes : defNodes;
-		var curSel = Number(spdtObj.selected || 0);
+		var curSrc = [ 'cnspeed', 'auto', 'ookla', 'cdn' ].indexOf(spdtObj.source) >= 0 ? spdtObj.source : 'cnspeed';
+		var curMode = [ 'both', 'down', 'up' ].indexOf(spdtObj.mode) >= 0 ? spdtObj.mode : 'both';
+		var curDur = [ 5, 10, 15, 30 ].indexOf(Number(spdtObj.duration)) >= 0 ? Number(spdtObj.duration) : 10;
 
 		var paneDevice = E('div', {
 			'class': 'ut-pane' + (savedTab === 'device' ? ' is-active' : ''),
@@ -1804,8 +1853,8 @@ return view.extend({
 		}, [
 			E('div', { 'class': 'ut-page-head' }, [
 				E('div', {}, [
-					E('h2', { 'class': 'ut-page-title' }, [ '设备识别码与测速源' ]),
-					E('p', { 'class': 'ut-page-sub' }, [ '管理基带 NV 识别码（自动备份出厂值）及机身 320×480 小屏网络测速下载源。' ])
+					E('h2', { 'class': 'ut-page-title' }, [ '设备识别码与网络测速' ]),
+					E('p', { 'class': 'ut-page-sub' }, [ '管理基带 NV 识别码（自动备份出厂值）及机身 320×480 小屏 Better-Speedtest 默认测速参数。' ])
 				])
 			]),
 
@@ -1901,63 +1950,57 @@ return view.extend({
 					])
 				]),
 
-				// Card B: Speedtest Nodes
+				// Card B: Better-Speedtest Engine & Small-Screen Defaults
 				E('div', { 'class': 'ut-card', 'style': 'display:flex;flex-direction:column;gap:16px;' }, [
-					E('div', {}, [
-						E('h3', { 'class': 'ut-card-title' }, [ '机身小屏测速源配置' ]),
-						E('p', { 'class': 'ut-card-desc' }, [ '配置最多 3 组 HTTP/HTTPS 大文件测速地址，实时同步至机身触控屏「网络测速」页面。' ])
+					E('div', { 'style': 'display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;' }, [
+						E('div', { 'style': 'flex:1;min-width:200px;' }, [
+							E('h3', { 'class': 'ut-card-title' }, [ '网络测速引擎 (Better-Speedtest)' ]),
+							E('p', { 'class': 'ut-card-desc' }, [ '机身小屏与网页后台共用 Better-Speedtest 核心（支持全球网测、Ookla、多源 CDN 上下行、延迟与抖动测试）。' ])
+						]),
+						E('a', {
+							'href': L.url('admin', 'network', 'speedtest'),
+							'class': 'ut-btn ut-btn-primary',
+							'style': 'text-decoration:none;white-space:nowrap;'
+						}, [ '打开网页测速面板' ])
 					]),
-					E('div', { 'style': 'display:flex;flex-direction:column;gap:10px;' },
-						[ 0, 1, 2 ].map(function(idx) {
-							var nd = curNodes[idx] || defNodes[idx];
-							return E('div', {
-								'style': 'padding:12px 14px;border-radius:12px;background:var(--ut-card-sub);border:1px solid var(--ut-border);display:flex;flex-direction:column;gap:8px;'
-							}, [
-								E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;gap:10px;' }, [
-									E('label', { 'style': 'display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:700;cursor:pointer;' }, [
-										E('input', {
-											'type': 'radio',
-											'name': 'u60-st-sel',
-											'value': String(idx),
-											'checked': curSel === idx ? '' : null
-										}),
-										'默认选中 · 节点 ' + (idx + 1)
-									]),
-									E('div', { 'style': 'width:150px;' }, [
-										E('input', {
-											'id': 'u60-st-name-' + idx,
-											'type': 'text',
-											'class': 'ut-input',
-											'style': 'height:32px !important;font-size:12.5px !important;',
-											'placeholder': '节点名称',
-											'value': nd.name || ''
-										})
-									])
-								]),
-								E('input', {
-									'id': 'u60-st-url-' + idx,
-									'type': 'text',
-									'class': 'ut-input ut-mono',
-									'style': 'height:36px !important;font-size:12px !important;',
-									'placeholder': 'https://...',
-									'value': nd.url || ''
-								})
-							]);
-						})
-					),
+					E('div', { 'style': 'display:grid;grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));gap:12px;' }, [
+						E('div', {}, [
+							E('label', { 'class': 'ut-label' }, [ '小屏默认测速源' ]),
+							E('select', { 'id': 'u60-st-src', 'class': 'ut-input' }, [
+								E('option', { 'value': 'cnspeed', 'selected': curSrc === 'cnspeed' ? '' : null }, [ '全球网测 (推荐)' ]),
+								E('option', { 'value': 'auto', 'selected': curSrc === 'auto' ? '' : null }, [ '自动择优' ]),
+								E('option', { 'value': 'ookla', 'selected': curSrc === 'ookla' ? '' : null }, [ 'Speedtest (Ookla)' ]),
+								E('option', { 'value': 'cdn', 'selected': curSrc === 'cdn' ? '' : null }, [ '国内 / 全球 CDN' ])
+							])
+						]),
+						E('div', {}, [
+							E('label', { 'class': 'ut-label' }, [ '小屏测速方向' ]),
+							E('select', { 'id': 'u60-st-mode', 'class': 'ut-input' }, [
+								E('option', { 'value': 'both', 'selected': curMode === 'both' ? '' : null }, [ '下载 + 上传 (上下行)' ]),
+								E('option', { 'value': 'down', 'selected': curMode === 'down' ? '' : null }, [ '仅测下载' ]),
+								E('option', { 'value': 'up', 'selected': curMode === 'up' ? '' : null }, [ '仅测上传' ])
+							])
+						]),
+						E('div', {}, [
+							E('label', { 'class': 'ut-label' }, [ '单向测速时长' ]),
+							E('select', { 'id': 'u60-st-dur', 'class': 'ut-input' }, [
+								E('option', { 'value': '5', 'selected': curDur === 5 ? '' : null }, [ '5 秒 (快速)' ]),
+								E('option', { 'value': '10', 'selected': curDur === 10 ? '' : null }, [ '10 秒 (标准)' ]),
+								E('option', { 'value': '15', 'selected': curDur === 15 ? '' : null }, [ '15 秒' ]),
+								E('option', { 'value': '30', 'selected': curDur === 30 ? '' : null }, [ '30 秒' ])
+							])
+						])
+					]),
 					E('div', { 'style': 'display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;' }, [
 						E('button', {
 							'type': 'button',
 							'class': 'ut-btn',
 							'click': function() {
-								[ 0, 1, 2 ].forEach(function(idx) {
-									document.getElementById('u60-st-name-' + idx).value = defNodes[idx].name;
-									document.getElementById('u60-st-url-' + idx).value = defNodes[idx].url;
-								});
-								var firstRadio = document.querySelector('input[name="u60-st-sel"][value="0"]');
-								if (firstRadio) firstRadio.checked = true;
-								return fs.exec('/usr/bin/u60-ctl', [ 'speedtest-set', JSON.stringify({ selected: 0, nodes: defNodes }) ]).then(function() {
-									toastInfo('已恢复默认测速源');
+								document.getElementById('u60-st-src').value = 'cnspeed';
+								document.getElementById('u60-st-mode').value = 'both';
+								document.getElementById('u60-st-dur').value = '10';
+								return fs.exec('/usr/bin/u60-ctl', [ 'speedtest-set', JSON.stringify({ source: 'cnspeed', mode: 'both', duration: 10 }) ]).then(function() {
+									toastInfo('已恢复默认测速参数（全球网测 · 上下行 · 10 秒）');
 								});
 							}
 						}, [ '恢复默认' ]),
@@ -1965,16 +2008,13 @@ return view.extend({
 							'type': 'button',
 							'class': 'ut-btn ut-btn-primary',
 							'click': function() {
-								var selEl = document.querySelector('input[name="u60-st-sel"]:checked');
-								var sel = selEl ? Number(selEl.value) : 0;
-								var nextNodes = [ 0, 1, 2 ].map(function(idx) {
-									return {
-										name: (document.getElementById('u60-st-name-' + idx).value || '').trim(),
-										url: (document.getElementById('u60-st-url-' + idx).value || '').trim()
-									};
-								});
-								return fs.exec('/usr/bin/u60-ctl', [ 'speedtest-set', JSON.stringify({ selected: sel, nodes: nextNodes }) ]).then(function() {
-									toastInfo('测速源已保存并同步至机身屏幕');
+								var payload = {
+									source: document.getElementById('u60-st-src').value || 'cnspeed',
+									mode: document.getElementById('u60-st-mode').value || 'both',
+									duration: Number(document.getElementById('u60-st-dur').value || 10)
+								};
+								return fs.exec('/usr/bin/u60-ctl', [ 'speedtest-set', JSON.stringify(payload) ]).then(function() {
+									toastInfo('测速参数已保存并同步至机身小屏');
 								});
 							}
 						}, [ '保存同步至小屏' ])

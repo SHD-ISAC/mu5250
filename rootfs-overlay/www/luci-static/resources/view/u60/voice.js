@@ -185,15 +185,20 @@ var VOICE_CSS = [
 	'  scrollbar-width: none;',
 	'}',
 	'.uv-tabs::-webkit-scrollbar { display: none; }',
-	'.uv-tab-btn {',
+	'#u60-voice-app .uv-tab-btn {',
 	'  appearance: none;',
-	'  background: transparent;',
-	'  border: none;',
-	'  border-bottom: 2.5px solid transparent;',
+	'  height: 100% !important;',
+	'  min-height: 0 !important;',
+	'  background: transparent !important;',
+	'  border: none !important;',
+	'  border-bottom: 2.5px solid transparent !important;',
+	'  border-radius: 0 !important;',
+	'  box-shadow: none !important;',
 	'  color: var(--uv-muted);',
 	'  font-size: 14px;',
 	'  font-weight: 600;',
-	'  padding: 0 18px;',
+	'  line-height: 1.2 !important;',
+	'  padding: 0 18px !important;',
 	'  cursor: pointer;',
 	'  display: inline-flex;',
 	'  align-items: center;',
@@ -201,10 +206,10 @@ var VOICE_CSS = [
 	'  white-space: nowrap;',
 	'  transition: color 0.15s ease, border-color 0.15s ease;',
 	'}',
-	'.uv-tab-btn:hover { color: var(--uv-text); }',
-	'.uv-tab-btn.is-active {',
-	'  color: var(--uv-text);',
-	'  border-bottom-color: var(--uv-text);',
+	'#u60-voice-app .uv-tab-btn:hover { color: var(--uv-text); background: transparent !important; }',
+	'#u60-voice-app .uv-tab-btn.is-active {',
+	'  color: var(--uv-text) !important;',
+	'  border-bottom-color: var(--uv-text) !important;',
 	'}',
 	'.uv-tab-badge {',
 	'  display: inline-flex;',
@@ -260,11 +265,13 @@ var VOICE_CSS = [
 	'  margin-bottom: 18px;',
 	'  flex-shrink: 0;',
 	'}',
-	'.uv-page-title {',
+	'#u60-voice-app h2, #u60-voice-app h3, #u60-voice-app .uv-page-title {',
 	'  margin: 0 0 5px 0;',
-	'  padding: 0;',
-	'  background: transparent;',
-	'  box-shadow: none;',
+	'  padding: 0 !important;',
+	'  background: transparent !important;',
+	'  border: none !important;',
+	'  border-radius: 0 !important;',
+	'  box-shadow: none !important;',
 	'  font-size: 21px;',
 	'  font-weight: 700;',
 	'  line-height: 1.3;',
@@ -380,18 +387,21 @@ var VOICE_CSS = [
 	'  height: 44px;',
 	'}',
 	'.uv-num-input::placeholder { color: var(--uv-subtle); font-weight: 500; }',
-	'.uv-text-btn {',
+	'#u60-voice-app .uv-text-btn {',
 	'  appearance: none;',
-	'  border: none;',
-	'  background: transparent;',
+	'  height: auto !important;',
+	'  min-height: 0 !important;',
+	'  line-height: 1.35 !important;',
+	'  border: none !important;',
+	'  background: transparent !important;',
 	'  color: var(--uv-subtle);',
 	'  font-size: 12.5px;',
-	'  padding: 4px 8px;',
-	'  border-radius: 6px;',
+	'  padding: 4px 8px !important;',
+	'  border-radius: 6px !important;',
 	'  cursor: pointer;',
 	'  white-space: nowrap;',
 	'}',
-	'.uv-text-btn:hover { color: var(--uv-text); background: var(--uv-key-bg); }',
+	'#u60-voice-app .uv-text-btn:hover { color: var(--uv-text); background: var(--uv-key-bg) !important; }',
 	'.uv-keypad {',
 	'  display: grid;',
 	'  grid-template-columns: repeat(3, 1fr);',
@@ -399,13 +409,14 @@ var VOICE_CSS = [
 	'  max-width: 400px;',
 	'  margin: 0 auto 16px;',
 	'}',
-	'.uv-key {',
+	'#u60-voice-app .uv-key {',
 	'  appearance: none;',
-	'  border: none;',
-	'  background: var(--uv-key-bg);',
-	'  color: var(--uv-text);',
-	'  border-radius: 14px;',
-	'  height: 60px;',
+	'  border: none !important;',
+	'  background: var(--uv-key-bg) !important;',
+	'  color: var(--uv-text) !important;',
+	'  border-radius: 14px !important;',
+	'  height: 60px !important;',
+	'  padding: 0 !important;',
 	'  display: flex;',
 	'  flex-direction: column;',
 	'  align-items: center;',
@@ -414,19 +425,19 @@ var VOICE_CSS = [
 	'  user-select: none;',
 	'  transition: background 0.12s ease, transform 0.08s ease;',
 	'}',
-	'.uv-key:hover { background: var(--uv-key-hover); }',
-	'.uv-key:active { transform: scale(0.96); }',
+	'#u60-voice-app .uv-key:hover { background: var(--uv-key-hover) !important; }',
+	'#u60-voice-app .uv-key:active { transform: scale(0.96); }',
 	'.uv-key-d { font-size: 23px; font-weight: 500; line-height: 1.1; }',
 	'.uv-key-sub { font-size: 9.5px; font-weight: 600; letter-spacing: 0.12em; color: var(--uv-muted); margin-top: 2px; min-height: 11px; }',
-	'.uv-dial-pill {',
+	'#u60-voice-app .uv-dial-pill {',
 	'  width: 100%;',
 	'  max-width: 400px;',
 	'  margin: 0 auto;',
-	'  height: 48px;',
-	'  border-radius: 999px;',
-	'  border: none;',
-	'  background: var(--uv-primary);',
-	'  color: #fff;',
+	'  height: 48px !important;',
+	'  border-radius: 999px !important;',
+	'  border: none !important;',
+	'  background: var(--uv-primary) !important;',
+	'  color: #fff !important;',
 	'  font-size: 15px;',
 	'  font-weight: 600;',
 	'  display: flex;',
@@ -436,12 +447,12 @@ var VOICE_CSS = [
 	'  cursor: pointer;',
 	'  transition: background 0.16s ease, opacity 0.16s ease, transform 0.08s ease;',
 	'}',
-	'.uv-dial-pill:hover { background: var(--uv-primary-hover); }',
-	'.uv-dial-pill:active { transform: scale(0.985); }',
-	'.uv-dial-pill.is-soft { background: var(--uv-primary-soft); }',
-	'.uv-dial-pill.is-soft:hover { background: var(--uv-primary); }',
-	'.uv-dial-pill.is-hangup { background: var(--uv-red); }',
-	'.uv-dial-pill.is-hangup:hover { background: #dc2626; }',
+	'#u60-voice-app .uv-dial-pill:hover { background: var(--uv-primary-hover) !important; }',
+	'#u60-voice-app .uv-dial-pill:active { transform: scale(0.985); }',
+	'#u60-voice-app .uv-dial-pill.is-soft { background: var(--uv-primary-soft) !important; }',
+	'#u60-voice-app .uv-dial-pill.is-soft:hover { background: var(--uv-primary) !important; }',
+	'#u60-voice-app .uv-dial-pill.is-hangup { background: var(--uv-red) !important; }',
+	'#u60-voice-app .uv-dial-pill.is-hangup:hover { background: #dc2626 !important; }',
 	'.uv-sub-actions {',
 	'  display: grid;',
 	'  grid-template-columns: 1fr 1fr;',
@@ -449,14 +460,16 @@ var VOICE_CSS = [
 	'  margin-top: auto;',
 	'  padding-top: 18px;',
 	'}',
-	'.uv-btn {',
+	'#u60-voice-app .uv-btn {',
 	'  appearance: none;',
 	'  height: 38px;',
+	'  min-height: 0 !important;',
+	'  line-height: 1.2 !important;',
 	'  padding: 0 14px;',
-	'  border-radius: 10px;',
-	'  border: 1px solid var(--uv-border-strong);',
-	'  background: var(--uv-card);',
-	'  color: var(--uv-text);',
+	'  border-radius: 10px !important;',
+	'  border: 1px solid var(--uv-border-strong) !important;',
+	'  background: var(--uv-card) !important;',
+	'  color: var(--uv-text) !important;',
 	'  font-size: 13px;',
 	'  font-weight: 500;',
 	'  display: inline-flex;',
@@ -467,13 +480,13 @@ var VOICE_CSS = [
 	'  text-decoration: none !important;',
 	'  transition: background 0.14s ease, border-color 0.14s ease;',
 	'}',
-	'.uv-btn:hover { background: var(--uv-key-bg); }',
-	'.uv-btn:disabled { opacity: 0.48; cursor: not-allowed; }',
-	'.uv-btn-primary { background: var(--uv-primary); border-color: var(--uv-primary); color: #fff; font-weight: 600; }',
-	'.uv-btn-primary:hover { background: var(--uv-primary-hover); border-color: var(--uv-primary-hover); }',
-	'.uv-btn-success { background: var(--uv-green); border-color: var(--uv-green); color: #fff; font-weight: 600; }',
-	'.uv-btn-danger { background: rgba(239, 68, 68, 0.1); border-color: rgba(239, 68, 68, 0.3); color: var(--uv-red); font-weight: 600; }',
-	'.uv-btn-danger:hover { background: var(--uv-red); color: #fff; }',
+	'#u60-voice-app .uv-btn:hover { background: var(--uv-key-bg) !important; }',
+	'#u60-voice-app .uv-btn:disabled { opacity: 0.48; cursor: not-allowed; }',
+	'#u60-voice-app .uv-btn.uv-btn-primary { background: var(--uv-primary) !important; border-color: var(--uv-primary) !important; color: #fff !important; font-weight: 600; }',
+	'#u60-voice-app .uv-btn.uv-btn-primary:hover { background: var(--uv-primary-hover) !important; border-color: var(--uv-primary-hover) !important; }',
+	'#u60-voice-app .uv-btn.uv-btn-success { background: var(--uv-green) !important; border-color: var(--uv-green) !important; color: #fff !important; font-weight: 600; }',
+	'#u60-voice-app .uv-btn.uv-btn-danger { background: rgba(239, 68, 68, 0.1) !important; border-color: rgba(239, 68, 68, 0.3) !important; color: var(--uv-red) !important; font-weight: 600; }',
+	'#u60-voice-app .uv-btn.uv-btn-danger:hover { background: var(--uv-red) !important; color: #fff !important; }',
 	'.uv-slot-box {',
 	'  border: 1px solid var(--uv-border-strong);',
 	'  background: var(--uv-card-sub);',
@@ -559,35 +572,48 @@ var VOICE_CSS = [
 	'  gap: 12px;',
 	'}',
 	'.uv-input, .uv-select {',
-	'  width: 100%;',
-	'  height: 38px;',
-	'  padding: 0 12px;',
-	'  border-radius: 10px;',
+	'  width: 100% !important;',
+	'  height: 38px !important;',
+	'  padding: 0 12px !important;',
+	'  border-radius: 10px !important;',
 	'  border: 1px solid var(--uv-border-strong) !important;',
-	'  background: var(--uv-card) !important;',
+	'  background-color: var(--uv-card) !important;',
 	'  color: var(--uv-text) !important;',
-	'  font-size: 13.5px;',
+	'  font-size: 13.5px !important;',
+	'}',
+	'.uv-input { background-image: none !important; }',
+	'.uv-select {',
+	'  appearance: none !important;',
+	'  -webkit-appearance: none !important;',
+	'  padding: 0 30px 0 12px !important;',
+	'  background-image: url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'14\' height=\'14\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%2394a3b8\' stroke-width=\'2.4\' stroke-linecap=\'round\' stroke-linejoin=\'round\'%3E%3Cpolyline points=\'6 9 12 15 18 9\'/%3E%3C/svg%3E") !important;',
+	'  background-repeat: no-repeat !important;',
+	'  background-position: right 10px center !important;',
+	'  background-size: 14px 14px !important;',
 	'}',
 	'.uv-filter-bar {',
 	'  display: flex;',
 	'  gap: 8px;',
 	'  flex-wrap: wrap;',
 	'}',
-	'.uv-chip {',
+	'#u60-voice-app .uv-chip {',
 	'  appearance: none;',
-	'  border: 1px solid var(--uv-border-strong);',
-	'  background: var(--uv-card);',
-	'  color: var(--uv-muted);',
-	'  border-radius: 999px;',
-	'  padding: 5px 13px;',
+	'  height: auto !important;',
+	'  min-height: 0 !important;',
+	'  line-height: 1.35 !important;',
+	'  border: 1px solid var(--uv-border-strong) !important;',
+	'  background: var(--uv-card) !important;',
+	'  color: var(--uv-muted) !important;',
+	'  border-radius: 999px !important;',
+	'  padding: 5px 13px !important;',
 	'  font-size: 12.5px;',
 	'  font-weight: 600;',
 	'  cursor: pointer;',
 	'}',
-	'.uv-chip.is-active {',
-	'  background: var(--uv-text);',
-	'  border-color: var(--uv-text);',
-	'  color: var(--uv-card);',
+	'#u60-voice-app .uv-chip.is-active {',
+	'  background: var(--uv-text) !important;',
+	'  border-color: var(--uv-text) !important;',
+	'  color: var(--uv-card) !important;',
 	'}'
 ].join('\n');
 
@@ -1511,6 +1537,7 @@ return view.extend({
 
 	switchTab: function(tabId) {
 		this.activeTab = tabId;
+		if (tabId === 'settings') this.readImsSwitch(false);
 		var btns = document.querySelectorAll('#u60-voice-app [data-uv-tab]');
 		for (var i = 0; i < btns.length; i++) {
 			var match = btns[i].getAttribute('data-uv-tab') === tabId;
@@ -1522,6 +1549,31 @@ return view.extend({
 		}
 		var bodyEl = document.querySelector('#u60-voice-app .uv-body');
 		if (bodyEl) bodyEl.scrollTop = 0;
+	},
+
+	readImsSwitch: function(enable) {
+		var label = document.getElementById('u60-ims-switch-value');
+		var button = document.getElementById('u60-ims-switch-enable');
+		if (!label || !button || button.disabled) return;
+		button.disabled = true;
+		label.textContent = enable ? '正在操作基带…' : '读取基带中…';
+		var action = enable ? (button.dataset.enabled === '1' ? 'voice-ims-restart' : 'voice-ims-enable') : 'voice-ims-switch';
+		var self = this;
+		return fs.exec('/usr/bin/u60-ctl', [ action ]).then(function(res) {
+			var state = JSON.parse((res && res.stdout) || '{}');
+			if (!res || res.code || !state.ok || typeof state.ims_switch !== 'boolean')
+				throw Error(state.error || '无法读取基带 IMS 状态');
+			label.textContent = state.ims_switch ? '已开启' : '已关闭';
+			button.dataset.enabled = state.ims_switch ? '1' : '0';
+			button.textContent = state.ims_switch ? '重新注册 IMS' : '开启 IMS 注册';
+			if (enable) {
+				toastInfo(action === 'voice-ims-restart' ? '已触发基带 IMS 重新注册' : '已开启基带 IMS 注册开关');
+				window.setTimeout(function() { self.refreshVoice(); }, 1200);
+			}
+		}).catch(function(err) {
+			label.textContent = '无法确认';
+			ui.addNotification(null, E('p', (err && err.message) || '无法读取基带 IMS 状态'), 'danger');
+		}).finally(function() { button.disabled = false; });
 	},
 
 	vmWavUrl: function(id, download) {
@@ -1623,17 +1675,21 @@ return view.extend({
 		}
 		return E('div', { 'style': 'display:flex;flex-direction:column;gap:12px;' },
 			vms.map(function(m) {
-				var unread = !m.read;
+				var unread = (m.unread != null) ? !!m.unread : !m.read;
 				var cname = lookupContactName(self.contacts, m.number);
-				return E('div', {
-					'class': 'uv-card',
+				var badgeEl = E('span', {
+					'class': 'u60-vm-badge',
+					'data-vmid': m.id || '',
+					'style': 'padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:700;color:#fff;background:' + (unread ? '#ef4444' : '#64748b')
+				}, [ unread ? '新留言' : '已读' ]);
+				var cardEl = E('div', {
+					'class': 'uv-card u60-vm-card',
+					'data-vmid': m.id || '',
 					'style': 'padding:16px 18px;border-color:' + (unread ? 'rgba(239,68,68,0.4)' : 'var(--uv-border)') + ';'
 				}, [
 					E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;' }, [
 						E('div', { 'style': 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;' }, [
-							E('span', {
-								'style': 'padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:700;color:#fff;background:' + (unread ? '#ef4444' : '#64748b')
-							}, [ unread ? '新留言' : '已读' ]),
+							badgeEl,
 							E('b', { 'style': 'font-size:16px;' }, [ cname ? (cname + ' (' + m.number + ')') : (m.number || '未知号码') ]),
 							E('span', { 'style': 'font-size:12.5px;color:var(--uv-green);font-weight:600;' }, [ '时长 ' + fmtDur(m.duration_sec || 1) ]),
 							E('span', { 'style': 'font-size:12.5px;color:var(--uv-muted);' }, [ m.time || '' ])
@@ -1663,6 +1719,7 @@ return view.extend({
 										var j = {};
 										try { j = JSON.parse((res && res.stdout) || '{}'); } catch (e) {}
 										self.lastVmSig = '';
+										self.lastVmIdsSig = '';
 										self.updateLiveUi(j);
 										toastInfo('已删除该条语音留言');
 									});
@@ -1671,21 +1728,48 @@ return view.extend({
 						])
 					]),
 					E('audio', {
+						'class': 'u60-vm-audio',
+						'data-vmid': m.id || '',
 						'controls': '',
 						'preload': 'metadata',
 						'src': self.vmWavUrl(m.id, false),
 						'style': 'width:100%;height:38px;',
-						'play': function() {
+						'play': function(ev) {
+							var curAud = ev && ev.target;
+							document.querySelectorAll('#u60-vc-vm-box audio').forEach(function(other) {
+								if (other !== curAud && !other.paused) other.pause();
+							});
 							if (!m.read) {
 								m.read = true;
-								fs.exec('/usr/bin/u60-ctl', [ 'voice-vm-read', m.id ]).then(function() {
-									self.lastVmSig = '';
-									return self.refreshVoice();
+								if ('unread' in m) m.unread = false;
+								cardEl.style.borderColor = 'var(--uv-border)';
+								badgeEl.style.background = '#64748b';
+								badgeEl.textContent = '已读';
+								if (self.lastVoice) {
+									if (Array.isArray(self.lastVoice.voicemails)) {
+										self.lastVoice.voicemails.forEach(function(it) {
+											if (it && it.id === m.id) it.read = true;
+										});
+										self.lastVmSig = self.lastVoice.voicemails.map(function(it) {
+											return it.id + ':' + (it.read ? '1' : '0');
+										}).join('|');
+										self.lastVmIdsSig = self.lastVoice.voicemails.map(function(it) {
+											return it.id;
+										}).join('|');
+									}
+									self.lastVoice.vm_unread = Math.max(0, Number(self.lastVoice.vm_unread || 1) - 1);
+									self.updateLiveUi(self.lastVoice);
+								}
+								fs.exec('/usr/bin/u60-ctl', [ 'voice-vm-read', m.id ]).then(function(res) {
+									var j = {};
+									try { j = JSON.parse((res && res.stdout) || '{}'); } catch (e) {}
+									if (j && j.ok) self.updateLiveUi(j);
 								});
 							}
 						}
 					})
 				]);
+				return cardEl;
 			})
 		);
 	},
@@ -1853,6 +1937,17 @@ return view.extend({
 		var inCall = [ 'incoming', 'dialing', 'alerting', 'active', 'holding', 'ending' ].indexOf(cst) >= 0;
 		var vmAct = !!v.vm_active;
 
+		var regEl = document.getElementById('u60-ims-registration-state');
+		var regLabels = [ '未注册', '注册中', '已注册', '受限注册' ];
+		if (regEl) {
+			regEl.textContent = v.enabled === false ? '语音服务已关闭' :
+				(regLabels[v.ims_registration_status] || '等待基带回报');
+		}
+		var prefDataBox = document.getElementById('u60-vc-prefer-data');
+		if (prefDataBox && !prefDataBox.disabled) {
+			prefDataBox.checked = (v.prefer_data !== false);
+		}
+
 		var appEl = document.getElementById('u60-voice-app');
 		if (appEl) appEl.classList.toggle('uv-dark', detectDarkTheme());
 
@@ -1914,7 +2009,7 @@ return view.extend({
 		var lineParts = [];
 		if (v.own_number) lineParts.push(v.own_number);
 		if (v.call_rat) lineParts.push(v.call_rat);
-		else if (v.ims_voice_full) lineParts.push('5G VoNR');
+		else if (v.ims_voice_full) lineParts.push(v.ims_tech === 'VoNR/VoLTE' ? '5G VoNR' : (v.ims_tech || '5G VoNR'));
 		else if (v.ims_registered) lineParts.push('IMS 已注册');
 		if (slotSub) slotSub.textContent = lineParts.length ? lineParts.join(' · ') : '5G VoNR / VoLTE 语音通道';
 
@@ -1961,10 +2056,37 @@ return view.extend({
 					: ('共 ' + v.voicemails.length + ' 条留言');
 			}
 			var vmSig = v.voicemails.map(function(m) { return m.id + ':' + (m.read ? '1' : '0'); }).join('|');
+			var vmIdsSig = v.voicemails.map(function(m) { return m.id; }).join('|');
 			if (vmSig !== this.lastVmSig) {
-				this.lastVmSig = vmSig;
 				var vbox = document.getElementById('u60-vc-vm-box');
-				if (vbox) dom.content(vbox, this.buildVoicemailList(v.voicemails));
+				var playingAud = false;
+				if (vbox) {
+					vbox.querySelectorAll('audio').forEach(function(a) {
+						if (!a.paused && !a.ended) playingAud = true;
+					});
+				}
+				if (vbox && playingAud && vmIdsSig === this.lastVmIdsSig) {
+					var readMap = {};
+					v.voicemails.forEach(function(m) { readMap[m.id] = !!m.read; });
+					vbox.querySelectorAll('.u60-vm-card').forEach(function(c) {
+						var cid = c.getAttribute('data-vmid') || '';
+						if (cid in readMap) {
+							c.style.borderColor = readMap[cid] ? 'var(--uv-border)' : 'rgba(239,68,68,0.4)';
+						}
+					});
+					vbox.querySelectorAll('.u60-vm-badge').forEach(function(b) {
+						var bid = b.getAttribute('data-vmid') || '';
+						if (bid in readMap) {
+							b.style.background = readMap[bid] ? '#64748b' : '#ef4444';
+							b.textContent = readMap[bid] ? '已读' : '新留言';
+						}
+					});
+					this.lastVmSig = vmSig;
+				} else {
+					this.lastVmSig = vmSig;
+					this.lastVmIdsSig = vmIdsSig;
+					if (vbox) dom.content(vbox, this.buildVoicemailList(v.voicemails));
+				}
 			}
 		}
 
@@ -2027,6 +2149,7 @@ return view.extend({
 		self.contactSearch = '';
 		self.contacts = loadContacts();
 		self.lastVmSig = null;
+		self.lastVmIdsSig = Array.isArray(v.voicemails) ? v.voicemails.map(function(m) { return m.id; }).join('|') : '';
 		self.lastHistSig = null;
 
 		gVoiceAudio.onUiSync = function() {
@@ -2099,7 +2222,7 @@ return view.extend({
 				E('div', { 'style': 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;' }, [
 					E('span', { 'id': 'u60-vc-ims-pill', 'class': 'uv-pill' }, [
 						E('span', { 'class': 'uv-dot' }),
-						v.ims_voice_full ? '5G VoNR 已就绪' : 'IMS 检测中'
+						v.ims_voice_full ? ((v.ims_tech === 'VoNR/VoLTE' ? '5G VoNR' : (v.ims_tech || '5G VoNR')) + ' 已就绪') : 'IMS 检测中'
 					]),
 					E('span', { 'id': 'u60-vc-sip-pill', 'class': 'uv-pill' }, [
 						E('span', { 'class': 'uv-dot' }),
@@ -2169,7 +2292,9 @@ return view.extend({
 									callLabel(v.call_state || 'idle', !!v.vm_active, gVoiceAudio.active)
 								]),
 								E('div', { 'id': 'u60-dial-slot-sub', 'style': 'font-size:12.5px;color:var(--uv-muted);margin-top:2px;' }, [
-									v.own_number ? (v.own_number + (v.ims_voice_full ? ' · 5G VoNR' : '')) : (v.ims_voice_full ? '5G VoNR 已就绪' : '5G VoNR / VoLTE 语音通道')
+									v.own_number
+										? (v.own_number + (v.ims_voice_full ? (' · ' + (v.ims_tech === 'VoNR/VoLTE' ? '5G VoNR' : (v.ims_tech || '5G VoNR'))) : ''))
+										: (v.ims_voice_full ? ((v.ims_tech === 'VoNR/VoLTE' ? '5G VoNR' : (v.ims_tech || '5G VoNR')) + ' 已就绪') : '5G VoNR / VoLTE 语音通道')
 								])
 							])
 						]),
@@ -2451,6 +2576,7 @@ return view.extend({
 								var j = {};
 								try { j = JSON.parse((res && res.stdout) || '{}'); } catch (e) {}
 								self.lastVmSig = '';
+								self.lastVmIdsSig = '';
 								self.updateLiveUi(j);
 								toastInfo('已清空全部语音留言');
 							});
@@ -2628,6 +2754,28 @@ return view.extend({
 			]),
 
 			E('div', { 'style': 'display:flex;flex-direction:column;gap:18px;' }, [
+				// IMS Registration Status & Re-register Card
+				E('div', { 'class': 'uv-card' }, [
+					E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:8px;' }, [
+						E('div', { 'style': 'font-size:16px;font-weight:700;' }, [ 'IMS 语音注册状态与控制' ]),
+						E('button', {
+							'class': 'uv-btn uv-btn-primary',
+							'id': 'u60-ims-switch-enable',
+							'type': 'button',
+							'click': function() { return self.readImsSwitch(true); }
+						}, [ '开启 IMS 注册' ])
+					]),
+					E('div', { 'style': 'display:flex;gap:24px;flex-wrap:wrap;font-size:13.5px;margin-bottom:6px;' }, [
+						E('span', {}, [ '基带注册开关：', E('strong', { 'id': 'u60-ims-switch-value' }, [ '读取中…' ]) ]),
+						E('span', {}, [ '运营商注册状态：', E('strong', { 'id': 'u60-ims-registration-state' }, [
+							v.enabled === false ? '语音服务已关闭' : ([ '未注册', '注册中', '已注册', '受限注册' ][v.ims_registration_status] || '等待基带回报')
+						]) ])
+					]),
+					E('p', { 'style': 'margin:0;font-size:13px;color:var(--uv-muted);line-height:1.6;' }, [
+						'当切卡、漫游或运营商 IMS 会话失步导致语音无法拨打时，可点击右侧按钮触发基带重新向运营商 IMS 核心网发起注册。'
+					])
+				]),
+
 				// Master Switch Card
 				E('div', { 'class': 'uv-card' }, [
 					E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:8px;' }, [
@@ -2648,8 +2796,33 @@ return view.extend({
 							'启用蜂窝语音通话功能'
 						])
 					]),
-					E('p', { 'style': 'margin:0;font-size:13px;color:var(--uv-muted);line-height:1.6;' }, [
+					E('p', { 'style': 'margin:0 0 12px 0;font-size:13px;color:var(--uv-muted);line-height:1.6;' }, [
 						'开启后自动激活骁龙 X75 原生 IMS 5G VoNR / 4G VoLTE 注册与 AudioReach DSP 音频桥接；若使用纯流量物联卡，关闭此开关即可恢复仅数据/短信模式。'
+					]),
+					E('div', { 'style': 'padding-top:10px;border-top:1px solid var(--uv-border, rgba(148,163,184,0.2));' }, [
+						E('label', { 'style': 'display:inline-flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;cursor:pointer;' }, [
+							E('input', {
+								'id': 'u60-vc-prefer-data',
+								'type': 'checkbox',
+								'checked': (v.prefer_data !== false) ? '' : null,
+								'change': function(ev) {
+									var box = ev.target;
+									var cfg = { prefer_data: box.checked };
+									box.disabled = true;
+									fs.exec('/usr/bin/u60-ctl', [ 'voice-set', JSON.stringify(cfg) ]).then(function(res) {
+										var state = JSON.parse((res && res.stdout) || '{}');
+										if (!res || res.code || !state.ok || state.prefer_data !== cfg.prefer_data)
+											throw Error();
+										self.updateLiveUi(state);
+										toastInfo(cfg.prefer_data ? '已设为数据中心优先（抑制语音回落 4G）' : '已恢复标准语音优先选网策略');
+									}).catch(function() {
+										box.checked = !cfg.prefer_data;
+										ui.addNotification(null, E('p', '未能保存语音偏好设置'), 'danger');
+									}).finally(function() { box.disabled = false; });
+								}
+							}),
+							'优先维持 5G SA 数据驻留（抑制基带为语音回落 4G）'
+						])
 					])
 				]),
 

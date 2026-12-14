@@ -10,9 +10,10 @@ tune_ini_file() {
 	# Single-pass POSIX awk update (preserves inode/mode via cat redirect, works with any BusyBox awk):
 	# - Unlock 6 GHz 320 MHz EHT (oem_6g_support_disable=0, BandCapability=7)
 	# - Disable dead IPA WDI3 hijack in OpenWrt bridge mode (gIPAConfig=0, hostArpOffload=0, hostNSOffload=0)
-	# - Enable WCN7851 hardware TCP Segmentation Offload + GRO + FISA (TSOEnable=1, GROEnable=1, dp_rx_fisa_enable=1)
-	# - Expand host TX descriptor rings 8x (512 -> 4096) so Wi-Fi 7 160/320MHz A-MPDU never starves
-	# - Lower packet-rate bus-bandwidth thresholds (600 / 1500) so 64KB TSO/GRO super-frames vote PCIe Gen3 + high SNOC/DDR
+	# - Match Stock B31 TSOEnable=0 & disable WCN7851 FISA UDP frag_list chaining (dp_rx_fisa_enable=0)
+	#   while keeping standard Linux GRO (GROEnable=1) so forwarded Wi-Fi TCP/UDP upload never stalls
+	# - Expand host TX descriptor rings (512 -> 2048) so Wi-Fi 7 160/320MHz A-MPDU never starves
+	# - Lower packet-rate bus-bandwidth thresholds (600 / 1500) so GRO super-frames vote PCIe Gen3 + high SNOC/DDR
 	# - Pin dp_rx_threads onto CPU1..CPU3 (0xe = 14) away from CPU0
 	awk '
 	BEGIN {
@@ -21,12 +22,12 @@ tune_ini_file() {
 		kv["gIPAConfig"] = "0"
 		kv["hostArpOffload"] = "0"
 		kv["hostNSOffload"] = "0"
-		kv["TSOEnable"] = "1"
+		kv["TSOEnable"] = "0"
 		kv["GROEnable"] = "1"
-		kv["dp_rx_fisa_enable"] = "1"
-		kv["dp_rx_fst_in_cmem"] = "1"
+		kv["dp_rx_fisa_enable"] = "0"
+		kv["dp_rx_fst_in_cmem"] = "0"
 		kv["dp_rx_flow_search_table_size"] = "256"
-		kv["dp_rx_fisa_lru_del_enable"] = "1"
+		kv["dp_rx_fisa_lru_del_enable"] = "0"
 		kv["dp_rx_refill_buff_pool"] = "1"
 		kv["dp_reo_dst_ring"] = "3584"
 		kv["dp_max_clients"] = "64"
@@ -137,9 +138,9 @@ tune_ini_all() {
 tune_zram() {
 	if [ -b /dev/zram0 ] && ! grep -q '^/dev/zram0 ' /proc/swaps 2>/dev/null; then
 		if [ "$(cat /sys/block/zram0/disksize 2>/dev/null || echo 0)" = "0" ]; then
-			echo zstd > /sys/block/zram0/comp_algorithm 2>/dev/null || \
-				echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null || :
-			echo 268435456 > /sys/block/zram0/disksize 2>/dev/null || :
+			{ echo zstd > /sys/block/zram0/comp_algorithm; } 2>/dev/null || \
+				{ echo lz4 > /sys/block/zram0/comp_algorithm; } 2>/dev/null || :
+			{ echo 268435456 > /sys/block/zram0/disksize; } 2>/dev/null || :
 		fi
 		mkswap /dev/zram0 >/dev/null 2>&1 || :
 		swapon -p 32758 /dev/zram0 >/dev/null 2>&1 || swapon /dev/zram0 >/dev/null 2>&1 || :
@@ -156,18 +157,27 @@ load_stock_ko() {
 	fi
 }
 
-tune_sfe() {
-	# Load signed Qualcomm Shortcut-FE IPv4/IPv6 fastpath engines and register rmnet_data0
-	# as the Raw-IP cellular WAN prefix BEFORE arming shortcut-fe-cm (sfe_ipv4.c:3626)
-	[ -d /sys/module/shortcut_fe ] || load_stock_ko "shortcut_fe/shortcut-fe.ko"
-	[ -d /sys/module/shortcut_fe_ipv6 ] || load_stock_ko "shortcut_fe/shortcut-fe-ipv6.ko"
-	if [ -e /proc/ipv4_iface_name ] && [ "$(cat /proc/ipv4_iface_name 2>/dev/null || :)" != "rmnet_data0" ]; then
-		echo "rmnet_data0" > /proc/ipv4_iface_name 2>/dev/null || :
+unload_stock_ko() {
+	_mod="$1"
+	[ -d "/sys/module/$_mod" ] || return 0
+	if [ -x /sbin/rmmod ] && /sbin/rmmod "$_mod" >/dev/null 2>&1; then
+		return 0
 	fi
-	if [ -e /proc/ipv6_iface_name ] && [ "$(cat /proc/ipv6_iface_name 2>/dev/null || :)" != "rmnet_data0" ]; then
-		echo "rmnet_data0" > /proc/ipv6_iface_name 2>/dev/null || :
+	if [ -x /proc/1/root/sbin/rmmod ]; then
+		chroot /proc/1/root /sbin/rmmod "$_mod" >/dev/null 2>&1 || :
 	fi
-	[ -d /sys/module/shortcut_fe_cm ] || load_stock_ko "shortcut_fe/shortcut-fe-cm.ko"
+}
+
+disable_buggy_sfe() {
+	# Stock ZTE B31 never loads out-of-tree shortcut-fe:
+	# - sfe_ipv4_recv_tcp() (sfe_ipv4.c:2916) runs AFTER ptype_all in dev.c:5420 and mutates shared
+	#   CHECKSUM_PARTIAL SKBs from rmnet_data0 rx-gro-hw in-place without skb_try_make_writable(),
+	#   corrupting downlink TCP ACK checksums and freezing client upload at 64 KB (0 Mbps)!
+	# - sfe_ipv4_recv_tcp() pushes ETH_HLEN onto Raw-IP rmnet_data0 GRO packets without calling
+	#   skb_reset_mac_header(skb), corrupting WCN7851 L2/TCP header offsets on coalesced frames.
+	unload_stock_ko "shortcut_fe_cm"
+	unload_stock_ko "shortcut_fe_ipv6"
+	unload_stock_ko "shortcut_fe"
 }
 
 tune_runtime() {
@@ -176,9 +186,9 @@ tune_runtime() {
 	[ -e /sys/bus/platform/drivers/bt_power ] || load_stock_ko "bt/btpower.ko"
 	[ -w /sys/power/wake_unlock ] && { echo "dummy_vote_for_reboot" > /sys/power/wake_unlock; } 2>/dev/null || :
 
-	# 0b. Enable 256MB zstd ZRAM + Qualcomm SFE IPv4/IPv6 forwarding acceleration
+	# 0b. Enable 256MB zstd ZRAM & ensure buggy out-of-tree shortcut-fe stays unloaded (matches Stock B31)
 	tune_zram
-	tune_sfe
+	disable_buggy_sfe
 
 	# 1. Request PCIe Gen3 (8.0 GT/s) max speed on WCN7851 ONLY when all wlan* vdevs are DOWN (PSOC idle)
 	#    (wlan_hdd_main.c:14957 executes pld_set_pcie_gen_speed + pld_idle_restart inside 100ms PSOC idle timer;
@@ -252,20 +262,16 @@ tune_runtime() {
 		echo 48 > "$ddrbw/window_ms" 2>/dev/null || :
 	done
 
-	# 3. Distribute WCN7851 PCIe MSI DP & CE interrupts across all 4 Cortex-A55 cores
-	#    (On ARM64 GICv3, default affinity 0xf delivers 100% of interrupts to CPU0!)
-	idx=0
-	for irq in $(awk -F: '/pci0_wlan_grp_dp_|pci0_wlan_ce_/{gsub(/ /,"",$1); print $1}' /proc/interrupts 2>/dev/null); do
-		case $((idx % 4)) in
-			0) mask=2 ;; # CPU1
-			1) mask=4 ;; # CPU2
-			2) mask=8 ;; # CPU3
-			*) mask=1 ;; # CPU0
-		esac
-		echo "$mask" > "/proc/irq/$irq/smp_affinity" 2>/dev/null || :
-		idx=$((idx + 1))
+	# 3. Pin WCN7851 PCIe MSI interrupts (shared gic_msm_pci_msi parent SPI: pci0_wlan_* + mhi)
+	#    to CPU0 (mask 1), keeping all Wi-Fi 7 PCIe MSIs cleanly isolated from CPU2 (5G IPAv5.5 GSI)
+	#    and CPU1 (USB3 DWC3). Writing mask 4 to mhi previously clobbered the shared parent MSI
+	#    controller affinity and forced all WCN7851 interrupts onto CPU2!
+	for irq in $(awk -F: '/gic_msm_pci_msi/{gsub(/ /,"",$1); print $1}' /proc/interrupts 2>/dev/null); do
+		echo 1 > "/proc/irq/$irq/smp_affinity" 2>/dev/null || :
 	done
-	for irq in $(awk -F: '/[[:space:]](ipa|mhi)$/{gsub(/ /,"",$1); print $1}' /proc/interrupts 2>/dev/null); do
+	# Pin IPAv5.5 GSI 5G WAN DMA (IRQ gsi) + IPA control IRQ onto CPU2 (mask 4),
+	# completely isolating 5G WAN DMA from CPU0 (WCN7851 Wi-Fi 7 MSIs) and CPU1 (USB3 DWC3)
+	for irq in $(awk -F: '/[[:space:]](gsi|ipa)$/{gsub(/ /,"",$1); print $1}' /proc/interrupts 2>/dev/null); do
 		echo 4 > "/proc/irq/$irq/smp_affinity" 2>/dev/null || :
 	done
 	# Pin DWC3 SuperSpeedPlus USB Gadget IRQ to CPU1 (away from CPU0 system/GSI & CPU2-3 NCM RPS)
@@ -273,18 +279,27 @@ tune_runtime() {
 		echo 2 > "/proc/irq/$irq/smp_affinity" 2>/dev/null || :
 	done
 
-	# 4. Enable Multi-Core RPS / RFS / XPS + FQ-CoDel AQM across Wi-Fi, USB NCM & 5G RMNET queues
-	sysctl -qw net.core.default_qdisc=fq_codel 2>/dev/null || :
+	# 4. Enable Multi-Core RPS / RFS / XPS + FQ (when BBR loaded) or FQ-CoDel AQM across Wi-Fi, USB NCM & 5G RMNET queues
+	if grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null && [ ! -f /data/openwrt-custom/state/bbr.disabled ]; then
+		sysctl -qw net.core.default_qdisc=fq net.ipv4.tcp_congestion_control=bbr 2>/dev/null || :
+	else
+		sysctl -qw net.core.default_qdisc=fq_codel 2>/dev/null || :
+	fi
 	echo 32768 > /proc/sys/net/core/rps_sock_flow_entries 2>/dev/null || :
 	for wdev in wlan0 wlan2; do
 		[ -d "/sys/class/net/$wdev" ] && ip link set dev "$wdev" txqueuelen 1000 2>/dev/null || :
 	done
-	for udev in usb0 usb1 usb2 usb3 ncm0 ecm0 rndis0; do
-		{ [ -d "/sys/class/net/$udev" ] || [ -L "/sys/class/net/$udev" ]; } && ip link set dev "$udev" txqueuelen 2000 2>/dev/null || :
+	for udev in usb0 usb1 usb2 usb3 ncm0 ecm0 rndis0 eth0; do
+		[ -d "/sys/class/net/$udev" ] && ip link set dev "$udev" txqueuelen 2000 2>/dev/null || :
 	done
-	# Shrink 5G WAN txqueuelen (1000 -> 256) to prevent weak-signal uplink bufferbloat from stalling TCP ACKs
+	# Match Stock B31 5G WAN txqueuelen=1000 so 100-200ms 5G NR CA / UL-CA RRC reconfigurations
+	# do not tail-drop parallel TCP speedtest streams into synchronized RTOs (local socket bloat
+	# is already bounded by net.ipv4.tcp_limit_output_bytes=262144).
+	if [ -d /sys/class/net/rmnet_ipa0 ]; then
+		ip link set dev rmnet_ipa0 txqueuelen 1000 2>/dev/null || :
+	fi
 	if [ -d /sys/class/net/rmnet_data0 ]; then
-		ip link set dev rmnet_data0 txqueuelen 256 2>/dev/null || :
+		ip link set dev rmnet_data0 txqueuelen 1000 2>/dev/null || :
 		echo 2 > /sys/class/net/rmnet_data0/napi_defer_hard_irqs 2>/dev/null || :
 		echo 20000 > /sys/class/net/rmnet_data0/gro_flush_timeout 2>/dev/null || :
 	fi
@@ -297,8 +312,8 @@ tune_runtime() {
 		TC_CMD="/proc/1/root/lib/ld-musl-aarch64.so.1 --library-path /proc/1/root/usr/lib:/proc/1/root/lib /proc/1/root/usr/sbin/tc"
 	fi
 	if [ -n "$TC_CMD" ]; then
-		for qdev in usb0 usb1 usb2 usb3 ncm0 ecm0 rndis0; do
-			{ [ -d "/sys/class/net/$qdev" ] || [ -L "/sys/class/net/$qdev" ]; } && $TC_CMD qdisc replace dev "$qdev" root fq_codel target 5ms interval 50ms 2>/dev/null || :
+		for qdev in usb0 usb1 usb2 usb3 ncm0 ecm0 rndis0 eth0; do
+			[ -d "/sys/class/net/$qdev" ] && $TC_CMD qdisc replace dev "$qdev" root fq_codel target 5ms interval 50ms 2>/dev/null || :
 		done
 		if [ -d /sys/class/net/rmnet_data0 ]; then
 			if [ -d /sys/class/net/rmnet_data0/queues/tx-1 ]; then
@@ -327,8 +342,8 @@ tune_runtime() {
 		[ -d "/sys/class/net/$dev/queues" ] || continue
 		rps_mask="e"
 		case "$dev" in
-			rmnet_ipa0) rps_mask="8" ;; # Qualcomm sdxpinn pnd_rps_mask=8 (CPU3 dedicated stage-1 QMAPv5 deaggregation)
-			rmnet_data0) rps_mask="6" ;; # Qualcomm sdxpinn vnd_rps_mask=6 (CPU1+CPU2 dedicated stage-2 L3/L4/NAT/TPROXY)
+			rmnet_ipa0) rps_mask="8" ;; # CPU3 dedicated stage-1 QMAPv5 deaggregation (GSI hardirq+NAPI runs on CPU2)
+			rmnet_data0) rps_mask="a" ;; # CPU1+CPU3 stage-2 L3/SFE/NAT/TPROXY (keeps CPU0 free for Wi-Fi MSI & CPU2 for GSI)
 			usb*|ecm0|rndis0|ncm0) rps_mask="d" ;; # CPU0+CPU2+CPU3 while CPU1 is dedicated to irq/149-dwc3
 		esac
 		for rxq in /sys/class/net/$dev/queues/rx-*; do
@@ -360,19 +375,24 @@ tune_runtime() {
 		done
 	done
 
-	# 5. Multi-Gigabit Low-Latency TCP TSQ / Socket Buffer & NAPI Backlog Tunables
-	sysctl -qw net.core.rmem_max=16777216 2>/dev/null || :
-	sysctl -qw net.core.wmem_max=16777216 2>/dev/null || :
-	sysctl -qw net.core.rmem_default=524288 2>/dev/null || :
-	sysctl -qw net.core.wmem_default=524288 2>/dev/null || :
+	# 5. Balanced 5G + Wi-Fi 7 Low-Latency TCP TSQ / Socket Buffer & NAPI Backlog Tunables
+	#    Keep UDP/QUIC socket ceilings high (4 MB) while bounding TCP autotuning (768 KB rx / 256 KB tx)
+	#    and tcp_notsent_lowat (16 KB) so local transparent-proxy / TPROXY upload flows from fast Wi-Fi 7
+	#    clients (1200+ Mbps) cannot overfill 16-32 MB of router TCP buffers ahead of a 30-150 Mbps 5G
+	#    uplink and trigger 2-4s Zero-Window sawtooth stalls. Direct NAT forwarding does not terminate in
+	#    router TCP sockets and remains full line-rate.
+	sysctl -qw net.core.rmem_max=4194304 2>/dev/null || :
+	sysctl -qw net.core.wmem_max=4194304 2>/dev/null || :
+	sysctl -qw net.core.rmem_default=131072 2>/dev/null || :
+	sysctl -qw net.core.wmem_default=65536 2>/dev/null || :
 	sysctl -qw net.core.optmem_max=65536 2>/dev/null || :
 	sysctl -qw net.core.netdev_max_backlog=16384 2>/dev/null || :
 	sysctl -qw net.core.netdev_budget=600 2>/dev/null || :
 	sysctl -qw net.core.netdev_budget_usecs=8000 2>/dev/null || :
-	sysctl -qw "net.ipv4.tcp_rmem=4096 131072 16777216" 2>/dev/null || :
-	sysctl -qw "net.ipv4.tcp_wmem=4096 131072 16777216" 2>/dev/null || :
-	sysctl -qw net.ipv4.tcp_limit_output_bytes=262144 2>/dev/null || :
-	sysctl -qw net.ipv4.tcp_notsent_lowat=131072 2>/dev/null || :
+	sysctl -qw "net.ipv4.tcp_rmem=4096 87380 786432" 2>/dev/null || :
+	sysctl -qw "net.ipv4.tcp_wmem=4096 32768 262144" 2>/dev/null || :
+	sysctl -qw net.ipv4.tcp_limit_output_bytes=131072 2>/dev/null || :
+	sysctl -qw net.ipv4.tcp_notsent_lowat=16384 2>/dev/null || :
 	sysctl -qw net.ipv4.tcp_mtu_probing=1 2>/dev/null || :
 	sysctl -qw net.ipv4.tcp_slow_start_after_idle=0 2>/dev/null || :
 	sysctl -qw net.ipv4.tcp_thin_linear_timeouts=1 2>/dev/null || :
@@ -384,7 +404,14 @@ tune_runtime() {
 }
 
 case "$MODE" in
-	ini)     sysctl -qw net.core.default_qdisc=fq_codel 2>/dev/null || :; tune_ini_all ;;
+	ini)
+		if grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null && [ ! -f /data/openwrt-custom/state/bbr.disabled ]; then
+			sysctl -qw net.core.default_qdisc=fq net.ipv4.tcp_congestion_control=bbr 2>/dev/null || :
+		else
+			sysctl -qw net.core.default_qdisc=fq_codel 2>/dev/null || :
+		fi
+		tune_ini_all
+		;;
 	runtime) tune_runtime ;;
 	*)       tune_ini_all; tune_runtime ;;
 esac

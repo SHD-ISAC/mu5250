@@ -114,13 +114,6 @@ config device
 \toption type 'bridge'
 \toption bridge_empty '1'
 \toption macaddr '02:52:50:00:01:fe'
-\tlist ports 'ecm0'
-\tlist ports 'rndis0'
-\tlist ports 'usb0'
-\tlist ports 'usb1'
-\tlist ports 'usb2'
-\tlist ports 'usb3'
-\tlist ports 'ncm0'
 
 config interface 'lan'
 \toption device 'br-lan'
@@ -135,6 +128,10 @@ config device 'ipa_dev'
 
 config device 'wan_dev'
 \toption name 'rmnet_data0'
+\toption external '1'
+
+config device 'wan_eth_dev'
+\toption name 'rmnet_eth0'
 \toption external '1'
 
 config interface 'wan'
@@ -172,6 +169,7 @@ REQUIRED_BINS = {
     "usr/libexec/u60-qmi-diag": BIN_DIR / "u60-qmi-diag",
     "usr/libexec/u60-voiced": BIN_DIR / "u60-voiced",
     "usr/libexec/u60-lpac": BIN_DIR / "u60-lpac",
+    "usr/libexec/luci-speedtest/better-speedtest": BIN_DIR / "better-speedtest",
     "usr/bin/unshare": BIN_DIR / "unshare",
 }
 
@@ -276,7 +274,12 @@ def main():
         if not p.is_file():
             sys.exit(f"Missing required compiled binary: {p}")
 
+    procd_path = bin_injections["sbin/procd"]
+    if b"PROCD_SUBREAPER" not in procd_path.read_bytes():
+        sys.exit(f"Refusing to package: {procd_path} is missing the PROCD_SUBREAPER patch!")
+
     new_symlinks = {
+        "etc/rc.d/S18u60-kmods": "../init.d/u60-kmods",
         "etc/rc.d/S22u60-wifi": "../init.d/u60-wifi",
         "etc/rc.d/K20u60-wifi": "../init.d/u60-wifi",
         "etc/rc.d/S25u60-5g": "../init.d/u60-5g",
@@ -330,6 +333,10 @@ def main():
             overlay_dirs.add(rel)
         elif p.is_file():
             overlay_files[rel] = p
+
+    compiled_runtime = os.environ.get("U60_SIGNALING_RUNTIME_ZIP")
+    if compiled_runtime:
+        overlay_files['usr/lib/u60-signaling/pycrate.zip'] = pathlib.Path(compiled_runtime)
 
     replaced_paths = (
         set(overlay_files.keys())

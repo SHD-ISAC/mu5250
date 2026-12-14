@@ -21,6 +21,7 @@ var callCardInfo = rpc.declare({
 var callJob = rpc.declare({
 	object: 'u60.euicc',
 	method: 'job',
+	reject: true,
 	expect: { '': {} }
 });
 
@@ -28,6 +29,7 @@ var callDownload = rpc.declare({
 	object: 'u60.euicc',
 	method: 'download',
 	params: [ 'activation_code', 'confirm_code', 'imei', 'trust_profile' ],
+	reject: true,
 	expect: { '': {} }
 });
 
@@ -35,6 +37,7 @@ var callEnable = rpc.declare({
 	object: 'u60.euicc',
 	method: 'enable',
 	params: [ 'iccid' ],
+	reject: true,
 	expect: { '': {} }
 });
 
@@ -42,6 +45,7 @@ var callDisable = rpc.declare({
 	object: 'u60.euicc',
 	method: 'disable',
 	params: [ 'iccid' ],
+	reject: true,
 	expect: { '': {} }
 });
 
@@ -49,6 +53,7 @@ var callDelete = rpc.declare({
 	object: 'u60.euicc',
 	method: 'delete',
 	params: [ 'iccid', 'trust_profile' ],
+	reject: true,
 	expect: { '': {} }
 });
 
@@ -56,6 +61,7 @@ var callNickname = rpc.declare({
 	object: 'u60.euicc',
 	method: 'nickname',
 	params: [ 'iccid', 'nickname' ],
+	reject: true,
 	expect: { '': {} }
 });
 
@@ -63,14 +69,16 @@ var callNotifySync = rpc.declare({
 	object: 'u60.euicc',
 	method: 'notify_sync',
 	params: [ 'trust_profile' ],
+	reject: true,
 	expect: { '': {} }
 });
 
 /* Use <div> / <span> instead of <button> or <h3> inside cards so Argon Theme's
  * global button/heading CSS rules never clip heights or distort flex layouts. */
 var EUICC_CSS = [
-	'.u60-eu-body { display:flex; flex-direction:column; gap:16px; }',
-	'.u60-eu-hero { padding:18px 22px; border-radius:14px; background:linear-gradient(135deg, rgba(37,99,235,0.13), rgba(16,185,129,0.09)); border:1px solid rgba(59,130,246,0.28); display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:14px; }',
+	'.u60-eu-body { --eu-hero-bg:var(--surface-raised, var(--surface-color, #ffffff)); display:flex; flex-direction:column; gap:16px; }',
+	'[data-darkmode="true"] .u60-eu-body { --eu-hero-bg:var(--surface-raised, var(--surface-color, #1e293b)); }',
+	'.u60-eu-hero { padding:18px 22px; border-radius:14px; background-color:var(--eu-hero-bg); background-image:linear-gradient(135deg, rgba(37,99,235,0.10), rgba(16,185,129,0.07)); border:1px solid rgba(59,130,246,0.28); box-shadow:var(--section-shadow, 0 4px 12px rgba(15,23,42,0.04)); display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:14px; }',
 	'.u60-eu-sec { margin:0 !important; padding:20px 22px !important; border-radius:14px !important; display:flex; flex-direction:column; gap:14px; }',
 	'.u60-eu-sec-hdr { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding-bottom:10px; border-bottom:1px solid rgba(148,163,184,0.18); }',
 	'.u60-eu-sec-title { font-size:16px; font-weight:700; line-height:1.35; display:flex; align-items:center; gap:8px; }',
@@ -78,7 +86,8 @@ var EUICC_CSS = [
 	'.u60-eu-meta-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(205px, 1fr)); gap:10px; }',
 	'.u60-eu-meta-box { padding:11px 14px; border-radius:11px; border:1px solid rgba(148,163,184,0.22); background:rgba(148,163,184,0.05); display:flex; flex-direction:column; gap:4px; min-width:0; }',
 	'.u60-eu-meta-lbl { font-size:11.5px; opacity:0.65; font-weight:600; }',
-	'.u60-eu-meta-val { font-size:13px; font-weight:700; word-break:break-all; line-height:1.35; display:flex; align-items:center; justify-content:space-between; gap:8px; }',
+	'.u60-eu-meta-val { font-size:13px; font-weight:700; word-break:break-all; line-height:1.35; }',
+	'.u60-eu-meta-val.is-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }',
 	'.u60-eu-pill { display:inline-flex; align-items:center; justify-content:center; gap:5px; padding:6px 13px; border-radius:999px; font-size:12.5px; font-weight:600; line-height:1.25; border:1px solid rgba(148,163,184,0.34); background:rgba(148,163,184,0.08); cursor:pointer; user-select:none; transition:all 0.16s ease; white-space:nowrap; }',
 	'.u60-eu-pill:hover { border-color:#3b82f6; background:rgba(59,130,246,0.12); }',
 	'.u60-eu-pill.is-primary { background:#2563eb; border-color:#2563eb; color:#ffffff !important; box-shadow:0 2px 8px rgba(37,99,235,0.24); }',
@@ -158,6 +167,7 @@ var ERROR_MESSAGES = {
 	delete_failed: '删除 Profile 失败（请确认该 Profile 已处于停用状态）。',
 	timeout: '读写卡片或连接 SM-DP+ 超时，请检查网络连通性后刷新列表确认状态。',
 	job_failed: '无法启动后台写卡任务，请稍后重试。',
+	rpc_failed: '未能确认 eUICC 管理服务的回复，请刷新列表并查看任务状态。',
 	lpac_failed: 'eUICC 指令执行返回异常，请刷新列表查看最新状态。'
 };
 
@@ -274,6 +284,7 @@ return view.extend({
 	showAdvanced: false,
 	qrImportSeq: 0,
 	lastHandledJobTs: 0,
+	switchRefreshUntil: 0,
 
 	load: function() {
 		return Promise.all([
@@ -290,6 +301,8 @@ return view.extend({
 		]).then(function(res) {
 			self.dataState = res[0] || {};
 			self.jobState = res[1] || { phase: 'idle' };
+			if (self.dataState && self.dataState.ok)
+				self.switchRefreshUntil = 0;
 			self.fullEidCache = (self.dataState && self.dataState.eid) || '';
 			self.eidRevealed = false;
 			if (self.jobState.updated)
@@ -302,7 +315,15 @@ return view.extend({
 
 	pollJobTick: function() {
 		var self = this;
-		return L.resolveDefault(callJob(), { phase: 'idle' }).then(function(job) {
+		return L.resolveDefault(callJob(), null).then(function(job) {
+			if (!job || !job.phase) {
+				if (self.switchRefreshUntil && Date.now() >= self.switchRefreshUntil) {
+					self.switchRefreshUntil = 0;
+					self.dataState = { ok: false, error: 'rpc_failed' };
+					self.rerenderSections();
+				}
+				return;
+			}
 			var prevPhase = (self.jobState && self.jobState.phase) || 'idle';
 			self.jobState = job || { phase: 'idle' };
 			var curPhase = self.jobState.phase || 'idle';
@@ -313,11 +334,19 @@ return view.extend({
 				return;
 			}
 
+			if (self.switchRefreshUntil)
+				return self.refreshAfterSwitch();
+
 			if ((prevPhase === 'queued' || prevPhase === 'running') ||
 			    (self.jobState.updated && self.jobState.updated !== self.lastHandledJobTs && (curPhase === 'done' || curPhase === 'error'))) {
 				self.lastHandledJobTs = self.jobState.updated || Date.now();
 				var actLbl = ACTION_LABELS[self.jobState.action] || 'eUICC 操作';
 				if (curPhase === 'done') {
+					if (self.jobState.action === 'enable' || self.jobState.action === 'disable') {
+						self.switchRefreshUntil = Date.now() + 45000;
+						self.rerenderSections();
+						return self.refreshAfterSwitch();
+					}
 					toastMsg(actLbl + '已完成！');
 					if (self.actInputEl && self.jobState.action === 'download') {
 						self.actInputEl.value = '';
@@ -334,16 +363,32 @@ return view.extend({
 		});
 	},
 
+	refreshAfterSwitch: function() {
+		var self = this;
+		return L.resolveDefault(callProfiles(), { ok: false, error: 'rpc_failed' }).then(function(prof) {
+			if (prof && prof.ok) {
+				self.switchRefreshUntil = 0;
+				self.dataState = prof;
+				self.rerenderSections();
+				toastMsg('已重新读取 eUICC Profile。');
+			} else if (Date.now() >= self.switchRefreshUntil) {
+				self.switchRefreshUntil = 0;
+				self.dataState = { ok: false, error: (prof && prof.error) || 'rpc_failed' };
+				self.rerenderSections();
+			}
+		});
+	},
+
 	isJobBusy: function() {
 		var ph = (this.jobState && this.jobState.phase) || 'idle';
-		return ph === 'queued' || ph === 'running';
+		return !!this.switchRefreshUntil || ph === 'queued' || ph === 'running';
 	},
 
 	startQueuedAction: function(promise, startHint) {
 		var self = this;
 		return promise.then(function(res) {
 			if (!res || !res.ok) {
-				toastMsg(errText(res && res.error), 'warning');
+				toastMsg(errText((res && res.error) || 'rpc_failed'), 'warning');
 				return;
 			}
 			self.jobState = {
@@ -352,8 +397,8 @@ return view.extend({
 				updated: Math.floor(Date.now() / 1000)
 			};
 			self.rerenderSections();
-		}).catch(function(err) {
-			toastMsg('请求发送失败：' + (err && err.message ? err.message : err), 'warning');
+		}).catch(function() {
+			toastMsg(errText('rpc_failed'), 'warning');
 		});
 	},
 
@@ -404,8 +449,10 @@ return view.extend({
 								toastMsg('备注名称已写入 eUICC 芯片');
 								self.refreshAll(true);
 							} else {
-								toastMsg(errText(res && res.error), 'warning');
+								toastMsg(errText((res && res.error) || 'rpc_failed'), 'warning');
 							}
+						}).catch(function() {
+							toastMsg(errText('rpc_failed'), 'warning');
 						});
 					}
 				}, '保存备注')
@@ -522,7 +569,7 @@ return view.extend({
 		var metaCards = [
 			E('div', { 'class': 'u60-eu-meta-box' }, [
 				E('span', { 'class': 'u60-eu-meta-lbl' }, '卡片 EID（默认遮蔽防泄漏）'),
-				E('div', { 'class': 'u60-eu-meta-val' }, [
+				E('div', { 'class': 'u60-eu-meta-val is-row' }, [
 					E('span', { 'style': 'font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px;' }, eidDisplay),
 					E('div', { 'style': 'display:flex; gap:4px; flex-shrink:0;' }, eidActs)
 				])
@@ -532,7 +579,7 @@ return view.extend({
 				E('div', { 'class': 'u60-eu-meta-val' }, makerLabel)
 			]),
 			E('div', { 'class': 'u60-eu-meta-box' }, [
-				E('span', { 'class': 'u60-eu-meta-lbl' }, '芯片剩余空间 (NVM)'),
+				E('span', { 'class': 'u60-eu-meta-lbl' }, '芯片剩余存储空间'),
 				E('div', { 'class': 'u60-eu-meta-val' }, formatNvm(d.free_nvm_bytes))
 			]),
 			E('div', { 'class': 'u60-eu-meta-box' }, [
@@ -545,11 +592,11 @@ return view.extend({
 			E('div', { 'style': 'display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;' }, [
 				E('div', { 'style': 'display:flex; flex-direction:column; gap:6px;' }, [
 					E('div', { 'style': 'display:flex; align-items:center; flex-wrap:wrap; gap:10px;' }, [
-						E('span', { 'style': 'font-size:17px; font-weight:800;' }, '外插 eSIM 写卡管理'),
+						E('span', { 'style': 'font-size:16.5px; font-weight:800;' }, '外插实体写卡槽状态（卡槽 1）'),
 						statusBadge
 					]),
 					E('p', { 'class': 'u60-eu-sub' },
-						'通过高通 QMI UIM 逻辑通道直连外插实体卡槽 (Slot 1)，内置 LPAC 2.3.0 与 OpenSSL 3 证书链校验（仅针对可插拔实体写卡，不触碰主板焊接贴片卡）。')
+						'通过高通 QMI UIM 逻辑通道直连外插实体卡槽，内置 LPAC 2.3.0 与 OpenSSL 3 证书链校验（仅针对可插拔实体写卡，不触碰主板焊接贴片卡）。')
 				]),
 				E('div', { 'style': 'display:flex; align-items:center; flex-wrap:wrap; gap:8px;' }, rightActs)
 			]),
@@ -616,6 +663,9 @@ return view.extend({
 				]),
 				E('span', { 'class': 'u60-eu-badge busy' }, '后台运行中')
 			]));
+		} else if (this.switchRefreshUntil) {
+			nodes.push(E('div', { 'class': 'u60-eu-banner info', 'role': 'status' },
+				'切换完成，正在重新读取 eUICC Profile…'));
 		} else if (job.phase === 'error' && job.error) {
 			nodes.push(E('div', { 'class': 'u60-eu-banner err' }, [
 				E('span', {}, '⚠️ 上次任务未成功：' + errText(job.error)),
@@ -908,7 +958,7 @@ return view.extend({
 			'style': this.showAdvanced ? '' : 'display:none;'
 		}, [
 			E('div', { 'class': 'u60-eu-field' }, [
-				E('div', { 'class': 'u60-eu-label' }, '确认码 (Confirmation Code · 选填)'),
+				E('div', { 'class': 'u60-eu-label' }, '确认码（选填）'),
 				this.ccInputEl
 			]),
 			E('div', { 'class': 'u60-eu-field' }, [
@@ -981,7 +1031,7 @@ return view.extend({
 			]),
 			E('div', { 'class': 'u60-eu-field' }, [
 				E('div', { 'class': 'u60-eu-label' }, [
-					E('span', {}, 'eSIM 激活码 (Activation Code)'),
+					E('span', {}, 'eSIM 激活码'),
 					E('div', { 'style': 'display:flex; flex-wrap:wrap; gap:6px;' }, [ qrFileInput, qrImportPill, pastePill, toggleMaskPill ])
 				]),
 				this.actInputEl,
@@ -1017,7 +1067,13 @@ return view.extend({
 
 		poll.add(L.bind(this.pollJobTick, this), 2);
 
-		return E('div', { 'class': 'cbi-map' }, [
+		/* First child of div.cbi-map MUST be <h2> so Argon Theme renders the page header cleanly above the body cards. */
+		return E('div', {
+			'class': 'cbi-map notranslate',
+			'translate': 'no',
+			'data-immersive-translate-effect': 'excluded'
+		}, [
+			E('h2', {}, [ '外插 eSIM 写卡管理' ]),
 			E('style', {}, EUICC_CSS),
 			E('div', { 'class': 'u60-eu-body' }, [
 				this.heroWrap,

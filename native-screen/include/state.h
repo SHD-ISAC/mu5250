@@ -116,6 +116,7 @@ typedef struct {
     /* Modem & RF */
     int  registered;
     int  roaming;
+    int  hst_mode;
     char sim_state[16];
     char sim_session[16];
     char current_sim[16];
@@ -143,7 +144,7 @@ typedef struct {
     char net_sel_mode[12];  /* auto | manual */
     char apn_mode[12];      /* auto | manual */
     char cfg_apn[64];
-    char cfg_pdp[12];       /* IPV4V6 | IP | IPV6 */
+    char cfg_pdp[12];       /* IPV4V6 | IP | IPV6 | Ethernet */
     char imei[20];
     char iccid[24];
     char imsi[20];
@@ -205,6 +206,10 @@ typedef struct {
     int  bat_cap_mah;
     int  bat_health_pct;
     int  bat_cycles;
+    int  chg_policy;        /* 0=100% full, 1=80% care, 2=40-60% bypass */
+    uint32_t chg_pol_pend_until;
+    int      chg_pol_pend_val;
+    uint32_t chg_pol_cmd_ms;
     int  chg_suspend;
     int  temp_cpu, temp_mdm, temp_bat;
 
@@ -390,20 +395,32 @@ typedef struct {
     int       lat_oc_on;
     char      lat_oc_mode[12];
 
-    /* Native Speedtest (Up to 3 Custom Nodes) */
+    /* Native Better-Speedtest Integration (Multi-Source DL / UL / Ping / Jitter) */
     int       st_running;
+    int       st_phase;        /* 0=idle, 1=locating, 2=download, 3=upload, 4=done, 5=error */
     uint32_t  st_start_ms;
     double    st_cur_mbps;
-    double    st_peak_dl_mbps;
+    double    st_peak_mbps;
+    double    st_dl_mbps;
+    double    st_dl_peak;
+    double    st_ul_mbps;
+    double    st_ul_peak;
+    double    st_ping_ms;
+    double    st_jitter_ms;
+    int       st_ul_na;
     int       st_hist[32];
-    int       st_sel;
-    int       st_sel_pend_val;
-    uint32_t  st_sel_cmd_ms;
-    uint32_t  st_sel_pend_until;
+    char      st_node[64];
+    char      st_meta[96];
+    int       st_src;          /* 0=cnspeed, 1=auto, 2=ookla, 3=cdn */
+    int       st_mode;         /* 0=both, 1=down, 2=up */
+    int       st_dur;          /* 5, 10, 15, 30 */
+    int       st_src_pend_val;
+    int       st_mode_pend_val;
+    int       st_dur_pend_val;
+    uint32_t  st_cfg_cmd_ms;
+    uint32_t  st_cfg_pend_until;
     uint32_t  traf_pend_until;
     int       traf_reset_pend;
-    char      st_names[3][32];
-    char      st_urls[3][220];
 
     /* Persistent User Screen Preferences */
     int  theme_idx;
@@ -439,6 +456,8 @@ void state_act_latency_check(u60_state_t *s, uint32_t now_ms);
 void state_act_nfc_toggle(u60_state_t *s, int enable, uint32_t now_ms);
 void state_act_traffic_cfg(u60_state_t *s, int quota_gb, int reset_day, int warn_pct, int reset_used, uint32_t now_ms);
 int  state_act_speedtest_select(u60_state_t *s, int idx, uint32_t now_ms);
+int  state_act_speedtest_mode(u60_state_t *s, int mode_idx, uint32_t now_ms);
+int  state_act_speedtest_dur_cycle(u60_state_t *s, uint32_t now_ms);
 void state_act_bark_test(u60_state_t *s, uint32_t now_ms);
 void state_act_bark_set_opt(u60_state_t *s, int opt_mc, int enable, uint32_t now_ms);
 
@@ -466,6 +485,7 @@ void state_act_oc_mode(u60_state_t *s, const char *mode, uint32_t now_ms);
 void state_act_oc_select(u60_state_t *s, const char *node);
 void state_act_oc_test_delays(const u60_state_t *s);
 void state_act_chg_suspend_toggle(u60_state_t *s);
+void state_act_chg_policy_set(u60_state_t *s, int pol, uint32_t now_ms);
 int  state_act_rev_chg_set(u60_state_t *s, int mode, uint32_t now_ms);
 void state_act_data_toggle(u60_state_t *s, int enable, uint32_t now_ms);
 void state_act_airplane_toggle(u60_state_t *s, int enable, uint32_t now_ms);

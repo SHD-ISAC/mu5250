@@ -5,7 +5,7 @@
   const NR_BANDS = [1, 3, 5, 8, 20, 28, 38, 40, 41, 77, 78, 79];
   const LTE_BANDS = [1, 3, 5, 7, 8, 20, 28, 34, 38, 39, 40, 41];
 
-  let token = localStorage.getItem('u60_token') || '';
+  let token = sessionStorage.getItem('u60_token') || localStorage.getItem('u60_token') || '';
   let curTab = 'home';
   let cellSub = 'sig';   // sig | nbr | lock | imei (default shows live signaling analysis)
   let hubSub = 'voice';  // voice | sms | oc
@@ -17,9 +17,11 @@
   let sigItems = [];
   let sigDur = '60';
   let sigLim = '2000';
+  let sigMode = 'all';
   let sigFltRat = 'all';
   let sigFltLayer = 'all';
   let sigFltDir = 'all';
+  let sigFltPci = 'all';
   let sigQuery = '';
   let sigBusy = false;
   let sigDetailBusy = false;
@@ -52,6 +54,7 @@
   let voiceData = null;
   let voiceDataTs = 0;
   let stateVoiceTs = 0;
+  let vmReadOptimisticUntil = 0;
   let initialVoiceFetched = false;
   let voiceAudioStartingPromise = null;
   let voiceAudioSessionId = 0;
@@ -67,8 +70,8 @@
   let simSlotOptimisticUntil = 0;
   let revChgOptimistic = null;
   let revChgOptimisticUntil = 0;
-  let chgSuspOptimistic = null;
-  let chgSuspOptimisticUntil = 0;
+  let chgPolOptimistic = null;
+  let chgPolOptimisticUntil = 0;
   let screenOptimistic = null;
   let screenOptimisticUntil = 0;
 
@@ -922,9 +925,21 @@
       opts = { method: 'GET', headers, credentials: 'same-origin' };
     }
     const r = await fetch(API + '?action=' + encodeURIComponent(action), opts);
+    const refTok = r.headers.get('X-U60-Refresh-Token');
+    if (refTok && /^[0-9a-f]{32}$/.test(refTok)) {
+      token = refTok;
+      if (localStorage.getItem('u60_token')) {
+        localStorage.setItem('u60_token', refTok);
+      } else if (sessionStorage.getItem('u60_token')) {
+        sessionStorage.setItem('u60_token', refTok);
+      }
+    }
     const j = await r.json().catch(() => ({}));
     if (r.status === 401 || j.auth_required) {
       if (token === reqToken) {
+        token = '';
+        sessionStorage.removeItem('u60_token');
+        localStorage.removeItem('u60_token');
         document.getElementById('login-modal').classList.remove('hidden');
       }
       throw new Error('AUTH');
@@ -1005,7 +1020,7 @@
     if (val === null || val === undefined || val === '' || val === '-') return '-';
     const n = Number(val);
     if (!Number.isFinite(n)) return '-';
-    if (metric === 'rsrp' && (n === 0 || n <= -140)) return '-';
+    if (metric === 'rsrp' && (n === 0 || n < -140)) return '-';
     if (metric === 'rsrq' && (n === 0 || n <= -43)) return '-';
     if (metric === 'sinr' && n <= -23) return '-';
     if (metric === 'rssi' && (n === 0 || n <= -120)) return '-';
@@ -1013,14 +1028,40 @@
     return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
   }
 
+  function fmtPowerW(val) {
+    if (val === null || val === undefined || val === '') return '-- W';
+    const n = Number(val);
+    return Number.isFinite(n) ? (n.toFixed(1) + ' W') : '-- W';
+  }
+
   function buildCarrierCardData(st) {
     const m = (st && st.modem) || {};
+    const w = (st && st.wan) || {};
     const air = !!(st && st.airplane_mode);
+    const dataOn = !(st && st.data_enabled === false);
     const reg = !air && !!m.registered;
     const ratRaw = String(m.rat || '5G');
     const is4gOnly = !air && /^4G/i.test(ratRaw);
     const title = air ? '载波信息' : (is4gOnly ? '4G 载波信息' : '5G 载波信息');
     const freqTh = is4gOnly ? '信道' : '频点';
+
+    const hasV4 = !air && !!(w.ipv4 && w.ipv4 !== '--' && w.ipv4 !== '0');
+    const hasV6 = !air && !!(w.ipv6 && w.ipv6 !== '--' && w.ipv6 !== '0');
+    let connText = '未连接';
+    let connCls = 'danger';
+    if (hasV4 && hasV6) {
+      connText = 'IPv4/IPv6';
+      connCls = 'success';
+    } else if (hasV4) {
+      connText = 'IPv4';
+      connCls = 'success';
+    } else if (hasV6) {
+      connText = 'IPv6';
+      connCls = 'success';
+    } else if (reg && dataOn) {
+      connText = '连接中';
+      connCls = 'warn';
+    }
 
     const rawList = (!air && Array.isArray(m.carriers)) ? m.carriers.slice() : [];
     // When on 5G NSA (EN-DC), place primary 5G NR leg or primary carrier consistently and fill fallback PCC if needed
@@ -1066,19 +1107,21 @@
       const arfcnNum = c && c.arfcn ? c.arfcn : (isPcc && m.arfcn ? m.arfcn : 0);
       const arfcnVal = arfcnNum ? String(arfcnNum) : '-';
       const bwNum = c && c.bandwidth_mhz ? c.bandwidth_mhz : (isPcc && rawList.length <= 1 && m.bandwidth_mhz ? m.bandwidth_mhz : 0);
-      const bwVal = bwNum ? (bwNum + 'Mhz') : '-';
+      const bwHtml = bwNum ? (esc(String(bwNum)) + 'M<span class="ca-bw-hz">hz</span>') : '-';
 
       const rawRsrp = (c && c.rsrp != null) ? c.rsrp : (isPcc ? m.rsrp : null);
       const rawRsrq = (c && c.rsrq != null) ? c.rsrq : (isPcc ? m.rsrq : null);
       const rawSinr = (c && c.sinr != null) ? c.sinr : (isPcc ? m.sinr : null);
       const rawRssi = (c && c.rssi != null) ? c.rssi : (isPcc ? m.rssi : null);
 
-      const sRsrp = fmtCaSig('rsrp', rawRsrp);
-      const sRsrq = fmtCaSig('rsrq', rawRsrq);
-      const sSinr = fmtCaSig('sinr', rawSinr);
-      const sRssi = fmtCaSig('rssi', rawRssi);
+      // SCC configured by RRC but MAC-CE deactivated by gNB (no DL demand): MPSS reports sentinel -140
+      const sccIdle = (i > 0 && c && (Number(c.state) === 1 || (c.rsrp != null && Number(c.rsrp) <= -140)));
+      const sRsrp = sccIdle ? '未激活' : fmtCaSig('rsrp', rawRsrp);
+      const sRsrq = sccIdle ? '-' : fmtCaSig('rsrq', rawRsrq);
+      const sSinr = sccIdle ? '-' : fmtCaSig('sinr', rawSinr);
+      const sRssi = sccIdle ? '-' : fmtCaSig('rssi', rawRssi);
 
-      const cRsrp = sRsrp === '-' ? 'unknown' : sigStatusCls('rsrp', rawRsrp);
+      const cRsrp = (sccIdle || sRsrp === '-') ? 'unknown' : sigStatusCls('rsrp', rawRsrp);
       const cRsrq = sRsrq === '-' ? 'unknown' : sigStatusCls('rsrq', rawRsrq);
       const cSinr = sSinr === '-' ? 'unknown' : sigStatusCls('sinr', rawSinr);
       const cRssi = sRssi === '-' ? 'unknown' : sigStatusCls('rssi', rawRssi);
@@ -1089,7 +1132,7 @@
           <td>${esc(pciVal)}</td>
           <td>${esc(bandVal)}</td>
           <td>${esc(arfcnVal)}</td>
-          <td>${esc(bwVal)}</td>
+          <td>${bwHtml}</td>
           <td class="sig-val ${cRsrp}">${esc(sRsrp)}</td>
           <td class="sig-val ${cRsrq}">${esc(sRsrq)}</td>
           <td class="sig-val ${cSinr}">${esc(sSinr)}</td>
@@ -1098,7 +1141,7 @@
       `);
     }
 
-    return { title, freqTh, tagText, tagCls, tbodyHtml: rowsHtml.join('') };
+    return { title, freqTh, tagText, tagCls, connText, connCls, tbodyHtml: rowsHtml.join('') };
   }
 
   function renderHome() {
@@ -1128,6 +1171,7 @@
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <span class="badge ${air ? 'b-amber' : 'b-green'}" id="hm-rat">${air ? '飞行模式' : esc(m.rat || '5G')}</span>
             <span class="badge b-amber" id="hm-roam" style="${(!air && m.roaming) ? '' : 'display:none;'}">R</span>
+            <span class="badge b-purp" id="hm-hst" style="${(!air && m.hst_mode) ? '' : 'display:none;'}">${m.hst_5g && m.hst_lte ? '高铁模式 · 5G+4G' : (m.hst_5g ? '高铁模式 · 5G' : (m.hst_lte ? '高铁模式 · 4G' : '高铁模式'))}</span>
             <span class="badge b-blue" id="hm-band">${air ? '射频已关' : (esc(m.band || '--') + ' · ' + (m.bandwidth_mhz || 0) + ' MHz')}</span>
             <span class="badge b-amber" id="hm-lock" style="${(cl.nr_locked || cl.lte_locked) ? '' : 'display:none;'}">小区锁定</span>
           </div>
@@ -1162,7 +1206,7 @@
         </div>
       </section>
 
-      <section class="card">
+      <section class="card ca-card">
         <div class="ca-card-hdr">
           <div class="ca-hdr-left">
             <svg viewBox="0 0 24 24" class="ca-hdr-ic" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/><path d="M17 20V8"/><path d="M22 4v16"/></svg>
@@ -1170,22 +1214,33 @@
           </div>
           <div class="ca-hdr-right">
             <span class="ca-tag ${caView.tagCls}" id="hm-ca-tag">${esc(caView.tagText)}</span>
-            <button class="icon-btn" id="hm-refresh-btn">同步基带</button>
+            <span class="ca-tag conn-status ${caView.connCls}" id="hm-ca-conn">${esc(caView.connText)}</span>
           </div>
         </div>
         <div class="ca-table-wrap">
           <table class="u60-ca-table">
+            <colgroup>
+              <col class="col-role">
+              <col class="col-pci">
+              <col class="col-band">
+              <col class="col-freq">
+              <col class="col-bw">
+              <col class="col-rsrp">
+              <col class="col-rsrq">
+              <col class="col-sinr">
+              <col class="col-rssi">
+            </colgroup>
             <thead>
               <tr>
-                <th width="12%"></th>
-                <th width="9%">PCI</th>
-                <th width="11%">频段</th>
-                <th width="16%" id="hm-ca-freq-th">${esc(caView.freqTh)}</th>
-                <th width="12%">带宽</th>
-                <th width="10%">RSRP</th>
-                <th width="10%">RSRQ</th>
-                <th width="10%">SINR</th>
-                <th width="10%">RSSI</th>
+                <th></th>
+                <th>PCI</th>
+                <th>频段</th>
+                <th id="hm-ca-freq-th">${esc(caView.freqTh)}</th>
+                <th>带宽</th>
+                <th>RSRP</th>
+                <th>RSRQ</th>
+                <th>SINR</th>
+                <th>RSSI</th>
               </tr>
             </thead>
             <tbody id="hm-ca-tbody">${caView.tbodyHtml}</tbody>
@@ -1207,23 +1262,13 @@
             <div class="muted" id="hm-oc-sub">${esc((prx.mode || 'rule').toUpperCase())} 模式</div>
           </div>
           <div class="mini-stat">
-            <div class="mini-lbl">电源 / 温度</div>
-            <div class="mini-val" style="font-size:14px;" id="hm-pwr-val">${p.battery_pct ?? '--'}% · ${p.power_w ?? 0} W</div>
-            <div class="muted" id="hm-pwr-sub">${p.temp_cpu_c ?? '--'}°C / 基带 ${p.temp_mdm_c ?? '--'}°C</div>
+            <div class="mini-lbl">功耗 / 温度</div>
+            <div class="mini-val" style="font-size:14px;" id="hm-pwr-val">${fmtPowerW(p.power_w)}</div>
+            <div class="muted pwr-temps" id="hm-pwr-sub"><span id="hm-pwr-mdm">基带 ${p.temp_mdm_c ?? '--'}°C</span><span id="hm-pwr-bat">电池 ${p.temp_bat_c ?? '--'}°C</span></div>
           </div>
         </div>
       </section>
     `;
-
-    const refBtn = document.getElementById('hm-refresh-btn');
-    if (refBtn) {
-      refBtn.onclick = async () => {
-        toast('正在同步基带参数...');
-        await api('refresh_ambr').catch(() => {});
-        await pollStatus(true);
-        toast('基带参数已更新');
-      };
-    }
   }
 
   function patchHomeLive(st) {
@@ -1243,6 +1288,12 @@
     }
     const roamEl = document.getElementById('hm-roam');
     if (roamEl) roamEl.style.display = (!air && m.roaming) ? '' : 'none';
+    const hstEl = document.getElementById('hm-hst');
+    if (hstEl) {
+      hstEl.style.display = (!air && m.hst_mode) ? '' : 'none';
+      const hstTxt = m.hst_5g && m.hst_lte ? '高铁模式 · 5G+4G' : (m.hst_5g ? '高铁模式 · 5G' : (m.hst_lte ? '高铁模式 · 4G' : '高铁模式'));
+      if (hstEl.textContent !== hstTxt) hstEl.textContent = hstTxt;
+    }
     const lockEl = document.getElementById('hm-lock');
     if (lockEl) lockEl.style.display = (cl.nr_locked || cl.lte_locked) ? '' : 'none';
 
@@ -1267,6 +1318,11 @@
       caTagEl.textContent = caView.tagText;
       caTagEl.className = 'ca-tag ' + caView.tagCls;
     }
+    const caConnEl = document.getElementById('hm-ca-conn');
+    if (caConnEl) {
+      caConnEl.textContent = caView.connText;
+      caConnEl.className = 'ca-tag conn-status ' + caView.connCls;
+    }
     const caTbody = document.getElementById('hm-ca-tbody');
     if (caTbody && caTbody.innerHTML !== caView.tbodyHtml) {
       caTbody.innerHTML = caView.tbodyHtml;
@@ -1289,8 +1345,9 @@
       ocValEl.style.color = prx.running ? '#34d399' : '#94a3b8';
     }
     setTxt('hm-oc-sub', ((prx.mode || 'rule').toUpperCase()) + ' 模式');
-    setTxt('hm-pwr-val', (p.battery_pct ?? '--') + '% · ' + (p.power_w ?? 0) + ' W');
-    setTxt('hm-pwr-sub', (p.temp_cpu_c ?? '--') + '°C / 基带 ' + (p.temp_mdm_c ?? '--') + '°C');
+    setTxt('hm-pwr-val', fmtPowerW(p.power_w));
+    setTxt('hm-pwr-mdm', '基带 ' + (p.temp_mdm_c ?? '--') + '°C');
+    setTxt('hm-pwr-bat', '电池 ' + (p.temp_bat_c ?? '--') + '°C');
   }
 
   // ---------- TAB 2: SIGNALING / NEIGHBORS / LOCKS / IMEI ----------
@@ -1320,6 +1377,26 @@
       idle_timeout: '解码器休眠',
       idle_client_timeout: '闲置自动停止'
     })[reason] || reason || '就绪 · 点击开始抓取';
+  }
+
+  function sigModeLabel(mode) {
+    return ({
+      all: '全量 RRC + NAS',
+      nas: '仅明文 NAS',
+      rrc: '仅 RRC 空口',
+      nr: '仅 5G NR',
+      lte: '仅 4G LTE'
+    })[mode] || '全量 RRC + NAS';
+  }
+
+  function sigModeHint(mode) {
+    return ({
+      all: '最高频抓取全部 4G/5G RRC 与 NAS（高速突发下 RRC 可能覆盖共享槽位中的明文 NAS）',
+      nas: '仅抓取独立 NAS 钩子（B80A/B80B/B800/B0EC/B0ED/B0E2/B0E3）以防被 RRC 覆写；注意：仅随 rrcSetupComplete/ULInformationTransfer 携带的 NAS 需用全量模式抓取',
+      rrc: '仅捕获 4G/5G RRC 空口信令（B821/B0C0），减少非空口轮询开销',
+      nr: '仅捕获 5G NR（NR RRC + 5GMM/5GSM），排除 4G 干扰',
+      lte: '仅捕获 4G LTE（LTE RRC + EMM/ESM），排除 5G 干扰'
+    })[mode] || '最高频抓取全部 4G/5G RRC 与 NAS';
   }
 
   function fmtHexDump(hex) {
@@ -1362,14 +1439,57 @@
     return `<li><details ${depth < 2 ? 'open' : ''}><summary>${esc(title)}</summary><ul class="sig-tree-sub">${inner}</ul></details></li>`;
   }
 
+  function syncSigPciSelect() {
+    const sel = document.getElementById('sig-flt-pci');
+    if (!sel) return;
+    const seen = Object.create(null);
+    const cells = [];
+    let hasNoPci = false;
+    (sigItems || []).forEach(r => {
+      const p = Number(r.pci || 0);
+      if (p > 0) {
+        const k = `${r.rat || ''}:${p}`;
+        if (!seen[k]) {
+          seen[k] = true;
+          cells.push({ key: k, rat: r.rat || '', pci: p });
+        }
+      } else {
+        hasNoPci = true;
+      }
+    });
+    cells.sort((a, b) => (a.rat !== b.rat ? (a.rat < b.rat ? -1 : 1) : (a.pci - b.pci)));
+    const opts = [['all', '全部 PCI']];
+    cells.forEach(c => opts.push([c.key, `${c.rat} PCI ${c.pci}（含 ${c.rat} NAS）`]));
+    if (hasNoPci) opts.push(['NAS_ONLY', '仅核心网 NAS（无 PCI）']);
+    const sig = opts.map(o => o[0]).join('|');
+    if (sel.dataset.sig === sig) return;
+    sel.dataset.sig = sig;
+    sel.innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+    if (!opts.some(o => o[0] === sigFltPci)) sigFltPci = 'all';
+    sel.value = sigFltPci;
+  }
+
   function getFilteredSigItems() {
     const q = sigQuery.toLowerCase().trim();
     return (sigItems || []).filter(r => {
       if (sigFltRat !== 'all' && r.rat !== sigFltRat) return false;
-      if (sigFltLayer !== 'all' && r.layer !== sigFltLayer && !(sigFltLayer === 'NAS' && String(r.name || '').includes('NAS（已加密）'))) return false;
+      if (sigFltLayer !== 'all' && r.layer !== sigFltLayer && !(sigFltLayer === 'NAS' && (['5GMM', '5GSM', 'EMM', 'ESM'].includes(r.layer) || r.nas_encrypted || r.nas_decrypted || String(r.name || '').includes(' / ')))) return false;
       if (sigFltDir !== 'all' && r.direction !== sigFltDir) return false;
+      if (sigFltPci === 'NAS_ONLY') {
+        if (Number(r.pci || 0) > 0) return false;
+      } else if (sigFltPci !== 'all') {
+        const parts = sigFltPci.split(':');
+        const fRat = parts[0], fPci = Number(parts[1] || 0);
+        if (r.rat !== fRat) return false;
+        const rPci = Number(r.pci || 0);
+        if (rPci > 0) {
+          if (rPci !== fPci) return false;
+        } else if (r.layer === 'RRC') {
+          return false;
+        }
+      }
       if (q) {
-        const hay = [r.name, r.rat, r.layer, r.channel, r.direction, r.log_id, r.pci, r.arfcn, r.pdu_id, r.qxdm_ts].join(' ').toLowerCase();
+        const hay = ['#' + r.seq, r.name, r.inferred_name, r.security_header_label, r.source, r.diag_seq, r.rat, r.layer, r.channel, r.direction, r.log_id, r.pci, r.arfcn, r.pdu_id, r.qxdm_ts].join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -1389,28 +1509,38 @@
       return `<div class="muted" style="text-align:center;padding:22px 10px;line-height:1.5;">${esc(msg)}</div>`;
     }
     return list.map(r => {
-      const isEnc = String(r.name || '').includes('已加密') || String(r.name || '').includes('Security protected');
+      const isDecrypted = !!r.nas_decrypted;
+      const isEnc = !isDecrypted && (String(r.name || '').includes('已加密') || String(r.name || '').includes('Security protected'));
       const dirBadge = r.direction === 'downlink'
         ? '<span class="badge b-blue">↓ 下行</span>'
         : (r.direction === 'uplink'
             ? '<span class="badge b-green">↑ 上行</span>'
             : `<span class="badge b-gray">${esc(r.direction || '--')}</span>`);
       const radioMeta = (r.pci || r.arfcn) ? `PCI ${r.pci ?? '--'} · 频点 ${r.arfcn ?? '--'}` : (`Log 0x${r.log_id || '--'}`);
+      const encLabel = r.security_header_type === 4
+        ? 'SHT=4 新上下文加密'
+        : (r.security_header_type === 2 ? 'SHT=2 加密' : '加密头');
+      const statusBadge = r.diag_observed
+        ? '<span class="badge b-gray">仅 DIAG 日志头</span>'
+        : (isDecrypted ? '<span class="badge b-green">已解密</span>'
+        : (isEnc ? `<span class="badge b-amber" title="${esc(r.security_header_label || '')}">${encLabel}</span>` : ''));
       return `
         <div class="sig-item" data-seq="${r.seq}">
           <div class="row-between">
             <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+              <span class="badge b-gray sig-mono">#${r.seq}</span>
               <span class="badge ${r.rat === 'NR' ? 'b-purp' : 'b-blue'}">${esc(r.rat || '--')}</span>
               ${dirBadge}
               <span class="sig-mono" style="color:#cbd5e1;">${esc((r.layer || '--') + ' / ' + (r.channel || '--'))}</span>
-              ${isEnc ? '<span class="badge b-amber">加密头</span>' : ''}
+              ${statusBadge}
             </div>
             <span class="sig-mono muted">${esc(fmtSigTime(r.ts_ms))}</span>
           </div>
-          <div class="sig-msg-name">${esc(r.name || r.channel || '--')}</div>
+          <div class="sig-msg-name">${esc(r.name || r.channel || '--')}${r.cause_code != null ? ` · #${esc(String(r.cause_code))} ${esc(r.cause_text || '未知原因')}` : ''}</div>
+          ${r.inferred_name ? `<div class="muted">时序提示 · ${esc(r.inferred_name)}</div>` : ''}
           <div class="row-between muted sig-mono">
             <span>#${r.seq} · ${esc(radioMeta)}</span>
-            <span>${Number(r.length || 0)} B ›</span>
+            <span>${r.diag_observed ? '›' : `${Number(r.length || 0)} B ›`}</span>
           </div>
         </div>
       `;
@@ -1469,8 +1599,13 @@
         ? `<ul class="sig-tree-ul">${buildSigTreeHtml(det.name || det.asn1_type || det.decoder_class || 'Message', det.value, 0)}</ul>`
         : '<div class="muted" style="padding:12px 4px;">暂无结构化解码树，请切换至 HEX 或 JSON 查看原始字节。</div>';
       const textRaw = det.text || '';
-      const jsonRaw = JSON.stringify({ record: rec, decoded: det.decoded, nas_encrypted: !!det.nas_encrypted, value: det.value, reason: det.reason }, null, 2);
-      const hexRaw = `净载荷 (${Number(rec.length || 0)} B)\n${fmtHexDump(rec.payload_hex)}\n\n原始记录 (${Number(rec.record_len || 0)} B)\n${fmtHexDump(rec.raw_hex)}`;
+      const shtLabel = det.security_header_label || (Array.isArray(det.embedded_nas) ? ((det.embedded_nas.find(x => x && x.security_header_label) || {}).security_header_label) : '');
+      const jsonRaw = JSON.stringify({ record: rec, decoded: det.decoded, nas_encrypted: !!det.nas_encrypted, security_header_type: det.security_header_type, security_header_label: shtLabel || undefined, embedded_nas: det.embedded_nas, value: det.value, reason: det.reason, inferred_name: det.inferred_name, inference_seq: det.inference_seq, inference_delay_ms: det.inference_delay_ms }, null, 2);
+      const payloadLength = rec.truncated && rec.declared_payload_len != null
+        ? `${Number(rec.length || 0)} / ${Number(rec.declared_payload_len)} B（已截断）`
+        : `${Number(rec.length || 0)} B`;
+      const recordLabel = rec.truncated ? '原始记录前段' : '原始记录';
+      const hexRaw = rec.diag_observed ? '仅采集到 DIAG 日志头，消息载荷不可用。' : `净载荷 (${payloadLength})\n${fmtHexDump(rec.payload_hex)}\n\n${recordLabel} (${Number(rec.record_len || 0)} B)\n${fmtHexDump(rec.raw_hex)}`;
 
       const warnMsg = (det.nas_encrypted || !det.decoded || det.message)
         ? (det.message || det.reason || '该信令包含加密或未完全解码字段，原始字节已完整保留。')
@@ -1489,12 +1624,21 @@
           </div>
         </div>
         <div class="sig-meta-grid">
+          ${rec.dnn ? `<div class="sig-meta-cell"><small>DNN</small><span>${esc(rec.dnn)}</span></div>` : ''}
+          ${Array.isArray(rec.five_qi) && rec.five_qi.length ? `<div class="sig-meta-cell"><small>5QI</small><span>${esc(rec.five_qi.join(', '))}</span></div>` : ''}
+          ${(det.psi ?? rec.psi) != null ? `<div class="sig-meta-cell"><small>PDU 会话 ID</small><span>${esc(String(det.psi ?? rec.psi))}</span></div>` : ''}
+          ${(det.pti ?? rec.pti) != null ? `<div class="sig-meta-cell"><small>PTI</small><span>${esc(String(det.pti ?? rec.pti))}</span></div>` : ''}
+          ${(det.cause_code ?? rec.cause_code) != null ? `<div class="sig-meta-cell"><small>5GSM cause</small><span>#${esc(String(det.cause_code ?? rec.cause_code))} ${esc(det.cause_text || rec.cause_text || '未知原因')}</span></div>` : ''}
+          ${rec.recv_mono_ms != null ? `<div class="sig-meta-cell"><small>主机接收时间（单调毫秒）</small><span>${esc(String(rec.recv_mono_ms))}</span></div>` : ''}
           <div class="sig-meta-cell"><small>制式 / 方向</small><span class="sig-mono">${esc(rec.rat || '--')} · ${rec.direction === 'downlink' ? '下行' : (rec.direction === 'uplink' ? '上行' : esc(rec.direction || '--'))}</span></div>
           <div class="sig-meta-cell"><small>协议层 / 信道</small><span class="sig-mono">${esc((rec.layer || '--') + ' / ' + (rec.channel || '--'))}</span></div>
+          ${shtLabel ? `<div class="sig-meta-cell"><small>NAS 安全头 (SHT)</small><span>${esc(shtLabel)}</span></div>` : ''}
           <div class="sig-meta-cell"><small>PCI / ARFCN</small><span class="sig-mono">${(rec.pci || rec.arfcn) ? esc((rec.pci ?? '--') + ' / ' + (rec.arfcn ?? '--')) : '--'}</span></div>
-          <div class="sig-meta-cell"><small>LogID / 长度</small><span class="sig-mono">0x${esc(rec.log_id || '--')} · ${Number(rec.length || 0)} B</span></div>
+          <div class="sig-meta-cell"><small>LogID / 长度</small><span class="sig-mono">0x${esc(rec.log_id || '--')} · ${esc(rec.diag_observed ? '载荷不可用' : payloadLength)}</span></div>
         </div>
+        ${rec.diag_observed && rec.diag_seq != null ? `<div class="muted">DIAG 序号 ${esc(String(rec.diag_seq))}${(rec.diag_item_len ?? rec.declared_payload_len) != null ? ` · 日志项长度 ${Number(rec.diag_item_len ?? rec.declared_payload_len)} B` : ''}</div>` : ''}
         ${warnMsg ? `<div class="sig-warn-banner">${esc(warnMsg)}</div>` : ''}
+        ${det.inferred_name ? `<div class="sig-warn-banner">时序提示 · ${esc(det.inferred_name)}${det.inference_seq != null ? `（依据 #${Number(det.inference_seq)}，间隔 ${Number(det.inference_delay_ms)} ms）` : ''}</div>` : ''}
         <div class="row-between" style="gap:6px;">
           <div class="seg-bar" style="flex:1;">
             <button class="seg-btn active" data-sdtab="tree">解码树</button>
@@ -1541,23 +1685,34 @@
   function patchSigLiveDom() {
     const st = sigStatus || {};
     const running = !!st.running;
+    const activeMode = st.capture_mode || sigMode || 'all';
+    if (running && st.capture_mode) sigMode = st.capture_mode;
     const dot = document.getElementById('sig-live-dot');
     if (dot) dot.className = 'sig-dot' + (running ? ' live' : '');
     const titleEl = document.getElementById('sig-live-title');
     if (titleEl) {
       titleEl.textContent = running
-        ? ('信令抓取运行中' + (Number(st.duration_sec || 0) > 0 ? ` · 剩余 ${Number(st.remaining_sec || 0)}s` : ' · 持续监听'))
+        ? ((st.capture_ready === false ? '正在初始化采集器' : `信令抓取运行中（${sigModeLabel(activeMode)}）`) + (Number(st.duration_sec || 0) > 0 ? ` · 剩余 ${Number(st.remaining_sec || 0)}s` : ' · 持续监听'))
         : sigReasonLabel(st.reason);
     }
     const statEl = document.getElementById('sig-live-stats');
     if (statEl) {
-      statEl.textContent = `已捕获 ${Number(st.count || 0)} 条 · 原始 ${fmtBytes(st.raw_bytes || 0)} · 错误 ${Number(st.errors || 0)}`;
+      const diag = st.diag_enabled
+        ? ` · DIAG 回调 ${Number(st.diag_callbacks || 0)} / 有效帧 ${Number(st.diag_valid_frames || 0)} / 记录 ${Number(st.diag_observed || 0)}` : '';
+      const mask = st.diag_enabled && st.diag_mask_acks != null
+        ? ` · 掩码应答 ${Number(st.diag_mask_acks)} / 拒绝 ${Number(st.diag_mask_rejected || 0)}` : '';
+      const dropped = st.diag_queue_dropped ? ` · DIAG 队列丢弃 ${Number(st.diag_queue_dropped)}` : '';
+      const shutdown = st.diag_shutdown_timeout ? ' · DIAG 退出超时' : '';
+      statEl.textContent = `模式 ${sigModeLabel(activeMode)} · 已捕获 ${Number(st.count || 0)} 条 · 原始 ${fmtBytes(st.raw_bytes || 0)} · 错误 ${Number(st.errors || 0)}${diag}${mask}${dropped}${shutdown}`;
     }
     const decEl = document.getElementById('sig-dec-pill');
     if (decEl) {
       if (st.decoder_available === false) {
         decEl.className = 'sig-dec-pill warn';
         decEl.textContent = '仅原始字节 / HEX';
+      } else if (st.decoder_last_error) {
+        decEl.className = 'sig-dec-pill warn';
+        decEl.textContent = '协议模块加载失败：' + st.decoder_last_error;
       } else if (st.decoder_warm) {
         decEl.className = 'sig-dec-pill ready';
         decEl.textContent = `pycrate 就绪 · 缓存 ${Number(st.decoder_cache_entries || 0)}`;
@@ -1591,10 +1746,20 @@
     if (durSel) durSel.disabled = running || sigBusy;
     const limSel = document.getElementById('sig-lim-sel');
     if (limSel) limSel.disabled = running || sigBusy;
+    const modeSel = document.getElementById('sig-mode-sel');
+    if (modeSel) {
+      if (running && st.capture_mode) modeSel.value = st.capture_mode;
+      modeSel.disabled = running || sigBusy;
+    }
+    const modeHintEl = document.getElementById('sig-mode-hint');
+    if (modeHintEl) modeHintEl.textContent = sigModeHint((modeSel && modeSel.value) || activeMode);
     const clrBtn = document.getElementById('sig-clear-btn');
     if (clrBtn) clrBtn.disabled = running || sigBusy || !Number(st.count || 0);
     const expBtn = document.getElementById('sig-export-btn');
     if (expBtn) expBtn.disabled = !Number(st.count || 0);
+    const expPcapBtn = document.getElementById('sig-export-pcap-btn');
+    if (expPcapBtn) expPcapBtn.disabled = !Number(st.count || 0);
+    syncSigPciSelect();
 
     const shownEl = document.getElementById('sig-shown-cnt');
     const filtered = getFilteredSigItems();
@@ -1604,7 +1769,7 @@
 
     const listEl = document.getElementById('sig-list');
     if (listEl && Date.now() >= sigHoldUntil) {
-      const h = filtered.map(r => `${r.seq}:${r.name}:${r.direction}:${r.length}`).join('|') + `|run:${running}|cnt:${(sigItems || []).length}`;
+      const h = filtered.map(r => `${r.capture_id}:${r.seq}:${r.name}:${r.inferred_name || ''}:${r.security_header_type ?? ''}:${r.nas_decrypted ? 1 : 0}:${r.diag_seq ?? ''}:${r.direction}:${r.length}`).join('|') + `|run:${running}|cnt:${(sigItems || []).length}`;
       if (h !== lastSigHash) {
         lastSigHash = h;
         listEl.innerHTML = renderSigListHtml();
@@ -1799,6 +1964,16 @@
           <div class="sig-prog-track ${running && Number(sst.duration_sec || 0) === 0 ? 'continuous' : ''}" id="sig-prog-track">
             <div class="sig-prog-bar" id="sig-prog-bar"></div>
           </div>
+          <div style="margin-bottom:8px;">
+            <select id="sig-mode-sel" class="ios-select" style="width:100%;padding:8px 10px;font-size:14px;" ${running ? 'disabled' : ''}>
+              <option value="all" ${sigMode === 'all' ? 'selected' : ''}>模式：全量 RRC + NAS</option>
+              <option value="nas" ${sigMode === 'nas' ? 'selected' : ''}>模式：仅明文 NAS（防 RRC 覆写）</option>
+              <option value="rrc" ${sigMode === 'rrc' ? 'selected' : ''}>模式：仅 RRC 空口</option>
+              <option value="nr" ${sigMode === 'nr' ? 'selected' : ''}>模式：仅 5G NR</option>
+              <option value="lte" ${sigMode === 'lte' ? 'selected' : ''}>模式：仅 4G LTE</option>
+            </select>
+            <div id="sig-mode-hint" class="muted" style="font-size:11.5px;margin-top:4px;line-height:1.45;">${esc(sigModeHint(sigMode))}</div>
+          </div>
           <div class="grid-2" style="margin-bottom:9px;">
             <select id="sig-dur-sel" class="ios-select" style="padding:8px 10px;font-size:14px;" ${running ? 'disabled' : ''}>
               <option value="10" ${sigDur === '10' ? 'selected' : ''}>时长：10 秒</option>
@@ -1813,15 +1988,16 @@
               <option value="5000" ${sigLim === '5000' ? 'selected' : ''}>上限：5000 条</option>
             </select>
           </div>
-          <div style="display:grid;grid-template-columns:1.4fr 1fr 0.9fr;gap:8px;">
-            <button class="${running ? 'btn-danger' : 'btn-primary'}" style="padding:9px 10px;" id="sig-toggle-btn">${running ? '停止抓取' : '开始抓取'}</button>
-            <button class="btn-soft" style="padding:9px 10px;" id="sig-export-btn" ${Number(sst.count || 0) ? '' : 'disabled'}>导出</button>
-            <button class="btn-soft" style="padding:9px 10px;" id="sig-clear-btn" ${(running || !Number(sst.count || 0)) ? 'disabled' : ''}>清空</button>
+          <div style="display:grid;grid-template-columns:1.25fr 0.9fr 0.9fr 0.75fr;gap:6px;">
+            <button class="${running ? 'btn-danger' : 'btn-primary'}" style="padding:9px 8px;font-size:13px;" id="sig-toggle-btn">${running ? '停止抓取' : '开始抓取'}</button>
+            <button class="btn-soft" style="padding:9px 6px;font-size:13px;" id="sig-export-btn" ${Number(sst.count || 0) ? '' : 'disabled'}>导出 JSONL</button>
+            <button class="btn-soft" style="padding:9px 6px;font-size:13px;" id="sig-export-pcap-btn" ${Number(sst.count || 0) ? '' : 'disabled'}>导出 PCAPNG</button>
+            <button class="btn-soft" style="padding:9px 6px;font-size:13px;" id="sig-clear-btn" ${(running || !Number(sst.count || 0)) ? 'disabled' : ''}>清空</button>
           </div>
         </section>
 
         <section class="card">
-          <div class="grid-3" style="margin-bottom:8px;">
+          <div class="grid-2" style="margin-bottom:8px;gap:8px;">
             <select id="sig-flt-rat" class="ios-select" style="padding:7px 8px;font-size:13px;">
               <option value="all" ${sigFltRat === 'all' ? 'selected' : ''}>全部制式</option>
               <option value="NR" ${sigFltRat === 'NR' ? 'selected' : ''}>5G NR</option>
@@ -1836,6 +2012,9 @@
               <option value="all" ${sigFltDir === 'all' ? 'selected' : ''}>全部方向</option>
               <option value="downlink" ${sigFltDir === 'downlink' ? 'selected' : ''}>↓ 下行</option>
               <option value="uplink" ${sigFltDir === 'uplink' ? 'selected' : ''}>↑ 上行</option>
+            </select>
+            <select id="sig-flt-pci" class="ios-select" style="padding:7px 8px;font-size:13px;">
+              <option value="all" ${sigFltPci === 'all' ? 'selected' : ''}>全部 PCI</option>
             </select>
           </div>
           <input id="sig-flt-q" type="search" class="ios-input" style="padding:8px 11px;font-size:14px;margin-bottom:8px;" placeholder="搜索消息名称、信道、PCI、频点…" value="${esc(sigQuery)}">
@@ -1852,12 +2031,19 @@
       slist.onpointerdown = () => { sigHoldUntil = Date.now() + 900; };
       slist.onpointerup = () => { sigHoldUntil = 0; };
 
+      document.getElementById('sig-mode-sel').onchange = (e) => {
+        sigMode = e.target.value;
+        const hintEl = document.getElementById('sig-mode-hint');
+        if (hintEl) hintEl.textContent = sigModeHint(sigMode);
+      };
       document.getElementById('sig-dur-sel').onchange = (e) => { sigDur = e.target.value; };
       document.getElementById('sig-lim-sel').onchange = (e) => { sigLim = e.target.value; };
       document.getElementById('sig-flt-rat').onchange = (e) => { sigFltRat = e.target.value; lastSigHash = ''; patchSigLiveDom(); };
       document.getElementById('sig-flt-layer').onchange = (e) => { sigFltLayer = e.target.value; lastSigHash = ''; patchSigLiveDom(); };
       document.getElementById('sig-flt-dir').onchange = (e) => { sigFltDir = e.target.value; lastSigHash = ''; patchSigLiveDom(); };
+      document.getElementById('sig-flt-pci').onchange = (e) => { sigFltPci = e.target.value; lastSigHash = ''; patchSigLiveDom(); };
       document.getElementById('sig-flt-q').oninput = (e) => { sigQuery = e.target.value; lastSigHash = ''; patchSigLiveDom(); };
+      syncSigPciSelect();
 
       document.getElementById('sig-toggle-btn').onclick = async () => {
         if (sigBusy) return;
@@ -1875,14 +2061,15 @@
               toast('停止失败: ' + ((r && r.error) || '未知错误'), true);
             }
           } else {
+            sigMode = (document.getElementById('sig-mode-sel') || {}).value || 'all';
             sigDur = document.getElementById('sig-dur-sel').value;
             sigLim = document.getElementById('sig-lim-sel').value;
             sigEpoch++;
-            const r = await api('sig_start', { duration: Number(sigDur), limit: Number(sigLim) });
+            const r = await api('sig_start', { duration: Number(sigDur), limit: Number(sigLim), mode: sigMode });
             sigEpoch++;
             if (r && r.ok) {
               sigStatus = Object.assign({}, sigStatus || {}, r);
-              toast('已开始实时抓取空口 RRC / NAS 信令');
+              toast(`已开始最高频信令抓取（${sigModeLabel(sigMode)}）`);
             } else {
               toast('启动失败: ' + ((r && r.error) || '未知错误'), true);
             }
@@ -1911,12 +2098,14 @@
         }
       };
 
-      document.getElementById('sig-export-btn').onclick = async () => {
+      const downloadSigExport = async (fmt) => {
         const reqToken = token;
+        const isPcapng = (fmt === 'pcapng');
+        const isPcap = (fmt === 'pcap' || isPcapng);
         try {
           const headers = { 'X-U60-API': '1' };
           if (reqToken) headers['Authorization'] = 'Bearer ' + reqToken;
-          const resp = await fetch(API + '?action=sig_export', { headers, credentials: 'same-origin' });
+          const resp = await fetch(API + '?action=sig_export&format=' + encodeURIComponent(fmt), { headers, credentials: 'same-origin' });
           if (resp.status === 401) {
             if (token === reqToken) {
               document.getElementById('login-modal').classList.remove('hidden');
@@ -1928,16 +2117,16 @@
             toast('导出失败 (HTTP ' + resp.status + ')', true);
             return;
           }
-          const raw = await resp.text();
-          if (!raw.trim()) return toast('暂无可导出的信令数据');
-          const blob = new Blob([raw], { type: 'application/x-ndjson;charset=utf-8' });
+          const mime = isPcapng ? 'application/x-pcapng' : (isPcap ? 'application/vnd.tcpdump.pcap' : 'application/x-ndjson;charset=utf-8');
+          const blob = isPcap ? await resp.blob() : new Blob([await resp.text()], { type: mime });
+          if (!blob || !blob.size) return toast('暂无可导出的信令数据');
           const d = new Date();
           const stamp = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '-' +
             String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0') + String(d.getSeconds()).padStart(2, '0');
-          const fname = `u60-signaling-${stamp}.jsonl`;
+          const fname = isPcapng ? `u60-signaling-${stamp}.pcapng` : (isPcap ? `u60-signaling-${stamp}.pcap` : `u60-signaling-decoded-${stamp}.jsonl`);
           if (window.navigator.standalone && typeof navigator.share === 'function' && typeof navigator.canShare === 'function' && typeof File === 'function') {
             try {
-              const shareFiles = [new File([blob], fname, { type: 'application/x-ndjson' })];
+              const shareFiles = [new File([blob], fname, { type: mime })];
               if (navigator.canShare({ files: shareFiles })) {
                 await navigator.share({ files: shareFiles });
                 toast('已导出信令文件');
@@ -1955,11 +2144,14 @@
           a.click();
           a.remove();
           setTimeout(() => URL.revokeObjectURL(url), 60000);
-          toast('已触发 JSONL 导出');
+          toast(isPcapng ? '已导出 Wireshark PCAPNG（含注释）' : (isPcap ? '已导出 Wireshark PCAP' : '已导出解码 JSONL'));
         } catch (e) {
           toast('导出失败', true);
         }
       };
+
+      document.getElementById('sig-export-btn').onclick = () => downloadSigExport('jsonl');
+      document.getElementById('sig-export-pcap-btn').onclick = () => downloadSigExport('pcapng');
 
       pollSignalingOnce(true);
       return;
@@ -2520,8 +2712,10 @@
       const e2 = document.getElementById('wf-en-2g').checked;
       const e5 = document.getElementById('wf-en-5g').checked;
       const e6 = document.getElementById('wf-en-6g').checked;
+      const ccSel = document.getElementById('wf-country');
+      if (e6 && ccSel && ccSel.value === 'CN') ccSel.value = 'US';
       const payload = {
-        country_code: document.getElementById('wf-country').value,
+        country_code: ccSel ? ccSel.value : 'US',
         prefer_pair: (e5 && e6) ? '5g_6g' : ((e2 && e6) ? '2g_6g' : '2g_5g'),
         radios: {}
       };
@@ -2602,7 +2796,9 @@
   function getMergedVoice() {
     const sv = (state && state.voice) || {};
     const vd = voiceData || {};
+    const now = Date.now();
     const useSvLive = !!(sv.call_state && stateVoiceTs > voiceDataTs && (stateVoiceTs - voiceDataTs) >= 1800);
+    const useSvUnread = useSvLive && now >= vmReadOptimisticUntil && (stateVoiceTs - voiceDataTs) >= 4500;
     return Object.assign({
       enabled: true,
       ims_registered: false,
@@ -2650,7 +2846,7 @@
       sip_peer: sv.sip_peer,
       vm_active: sv.vm_active != null ? sv.vm_active : vd.vm_active,
       vm_phase: sv.vm_phase != null ? sv.vm_phase : vd.vm_phase,
-      vm_unread: sv.vm_unread != null ? sv.vm_unread : vd.vm_unread,
+      vm_unread: (useSvUnread && sv.vm_unread != null) ? sv.vm_unread : (vd.vm_unread != null ? vd.vm_unread : sv.vm_unread),
       last_error: sv.last_error != null ? sv.last_error : vd.last_error
     } : {}));
   }
@@ -3028,14 +3224,15 @@
           ${vms.length === 0
             ? `<div class="muted" style="text-align:center;padding:12px 0;">暂无语音留言</div>`
             : vms.map(m => {
+                const isUnread = (m.unread != null) ? !!m.unread : !m.read;
                 const wavUrl = `${API}?action=voicemail_wav&id=${encodeURIComponent(m.id)}&token=${encodeURIComponent(token)}`;
                 const dlUrl = `${wavUrl}&dl=1`;
                 return `
-                  <div style="padding:10px 12px;margin-bottom:8px;border-radius:12px;background:rgba(15,23,42,0.45);border:1px solid ${m.unread ? 'rgba(239,68,68,0.42)' : 'rgba(148,163,184,0.14)'};">
+                  <div class="vm-card-el" data-vmid="${esc(m.id)}" style="padding:10px 12px;margin-bottom:8px;border-radius:12px;background:rgba(15,23,42,0.45);border:1px solid ${isUnread ? 'rgba(239,68,68,0.42)' : 'rgba(148,163,184,0.14)'};">
                     <div class="row-between" style="gap:8px;flex-wrap:wrap;">
                       <div>
                         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                          <span class="badge ${m.unread ? 'b-red' : 'b-gray'} vm-badge-el" data-vmid="${esc(m.id)}">${m.unread ? '新留言' : '已读'}</span>
+                          <span class="badge ${isUnread ? 'b-red' : 'b-gray'} vm-badge-el" data-vmid="${esc(m.id)}">${isUnread ? '新留言' : '已读'}</span>
                           <b style="font-size:14.5px;">${esc(m.number || '未知号码')}</b>
                           ${m.rat ? `<span class="badge b-blue">${esc(m.rat)}</span>` : ''}
                         </div>
@@ -3047,7 +3244,7 @@
                         <button class="icon-btn vc-vm-del-btn" data-vmid="${esc(m.id)}" style="color:#f87171;">删除</button>
                       </div>
                     </div>
-                    <audio class="vm-audio-el" data-vmid="${esc(m.id)}" data-unread="${m.unread ? '1' : '0'}" controls preload="metadata" src="${wavUrl}" style="width:100%;height:36px;margin-top:8px;"></audio>
+                    <audio class="vm-audio-el" data-vmid="${esc(m.id)}" data-unread="${isUnread ? '1' : '0'}" controls preload="metadata" src="${wavUrl}" style="width:100%;height:36px;margin-top:8px;"></audio>
                   </div>
                 `;
               }).join('')}
@@ -3260,16 +3457,29 @@
 
       const vmReadAll = document.getElementById('vc-vm-readall');
       if (vmReadAll) vmReadAll.onclick = async () => {
+        vmReadOptimisticUntil = Date.now() + 5000;
         const r = await api('voice_vm_read', { id: 'all' });
         if (r && r.ok) applyFreshVoiceData(r);
+        lastVmUnread = 0;
         updateHubBadgesLive();
+        if (isVmAudioPlaying()) {
+          document.querySelectorAll('.vm-audio-el').forEach(a => { a.dataset.unread = '0'; });
+          document.querySelectorAll('.vm-card-el').forEach(c => { c.style.borderColor = 'rgba(148,163,184,0.14)'; });
+          document.querySelectorAll('.vm-badge-el').forEach(b => {
+            b.className = 'badge b-gray vm-badge-el';
+            b.textContent = '已读';
+          });
+          vmReadAll.remove();
+        }
         await pollStatus(false);
         if (curTab === 'hub' && hubSub === 'voice' && !isVmAudioPlaying()) renderHub();
       };
       const vmClear = document.getElementById('vc-vm-clear');
       if (vmClear) vmClear.onclick = async () => {
+        vmReadOptimisticUntil = Date.now() + 5000;
         const r = await api('voice_vm_delete', { id: 'all' });
         if (r && r.ok) applyFreshVoiceData(r);
+        lastVmUnread = 0;
         updateHubBadgesLive();
         toast('已清空全部语音留言');
         await pollStatus(false);
@@ -3277,8 +3487,12 @@
       };
       document.querySelectorAll('.vc-vm-del-btn').forEach(btn => {
         btn.onclick = async () => {
+          vmReadOptimisticUntil = Date.now() + 5000;
           const r = await api('voice_vm_delete', { id: btn.dataset.vmid });
-          if (r && r.ok) applyFreshVoiceData(r);
+          if (r && r.ok) {
+            applyFreshVoiceData(r);
+            lastVmUnread = Number(r.vm_unread || 0);
+          }
           updateHubBadgesLive();
           toast('已删除该条留言');
           await pollStatus(false);
@@ -3293,21 +3507,45 @@
           if (aud.dataset.unread === '1') {
             aud.dataset.unread = '0';
             const id = aud.dataset.vmid;
-            const b = document.querySelector(`.vm-badge-el[data-vmid="${CSS.escape ? CSS.escape(id) : id}"]`);
+            const selId = CSS.escape ? CSS.escape(id) : id;
+            const card = aud.closest('.vm-card-el') || document.querySelector(`.vm-card-el[data-vmid="${selId}"]`);
+            if (card) card.style.borderColor = 'rgba(148,163,184,0.14)';
+            const b = document.querySelector(`.vm-badge-el[data-vmid="${selId}"]`);
             if (b) {
               b.className = 'badge b-gray vm-badge-el';
               b.textContent = '已读';
             }
+            const markItemRead = (arr) => {
+              if (!Array.isArray(arr)) return;
+              for (let i = 0; i < arr.length; i++) {
+                if (arr[i] && arr[i].id === id) {
+                  arr[i].read = true;
+                  if ('unread' in arr[i]) arr[i].unread = false;
+                }
+              }
+            };
+            if (voiceData) markItemRead(voiceData.voicemails);
+            if (state && state.voice) markItemRead(state.voice.voicemails);
             const nextUnread = Math.max(0, Number(getMergedVoice().vm_unread || 1) - 1);
             if (voiceData) voiceData.vm_unread = nextUnread;
             if (state && state.voice) state.voice.vm_unread = nextUnread;
             voiceDataTs = Date.now();
+            vmReadOptimisticUntil = voiceDataTs + 5000;
             lastVmUnread = nextUnread;
+            if (nextUnread === 0) {
+              const raBtn = document.getElementById('vc-vm-readall');
+              if (raBtn) raBtn.remove();
+            }
             updateHubBadgesLive();
             const r = await api('voice_vm_read', { id }).catch(() => null);
             if (r && r.ok) {
+              vmReadOptimisticUntil = Date.now() + 5000;
               applyFreshVoiceData(r);
               lastVmUnread = Number(r.vm_unread || 0);
+              if (lastVmUnread === 0) {
+                const raBtn = document.getElementById('vc-vm-readall');
+                if (raBtn) raBtn.remove();
+              }
               updateHubBadgesLive();
             }
           }
@@ -3964,12 +4202,38 @@
     ).join('');
   }
 
+  function fmtSysPowerLive(p) {
+    p = p || {};
+    const pct = (p.battery_pct != null) ? (p.battery_pct + '%') : '--%';
+    const rcm = Number((p.rev_chg_mode ?? p.reverse_charge_mode) || 0);
+    const cpol = Number((p.chg_policy ?? p.charge_policy) ?? ((p.chg_suspend ?? p.charge_suspend) ? 2 : 0));
+    const vStr = p.voltage_mv ? ((p.voltage_mv / 1000).toFixed(2) + 'V') : '--';
+    const curMa = Number(p.current_ma || 0);
+    const pwStr = Number(p.power_w || 0).toFixed(1) + 'W';
+    if (p.mode === 'otg') {
+      return `${pct} · ${rcm === 2 ? '18W 快充输出' : '反向供电'} · ${pwStr}`;
+    }
+    if (p.mode === 'direct') {
+      const dTag = cpol === 2
+        ? '旁路直供 (0mA 停充)'
+        : ((cpol === 1 || Number(p.zte_customer_mode || 1) === 2)
+            ? '旁路直供 (80% 保护)'
+            : (Number(p.battery_pct || 0) >= 100 ? '已充满直供' : '旁路直供'));
+      return `${pct} · ${dTag} · ${vStr} · ${pwStr}`;
+    }
+    if (p.charging || p.mode === 'charging') {
+      const iStr = curMa > 0 ? `+${curMa}mA` : `${curMa}mA`;
+      return `${pct} · 正在充电 (${iStr}) · ${vStr} · ${pwStr}`;
+    }
+    return `${pct} · 电池供电 · ${vStr} · ${pwStr}`;
+  }
+
   function renderSys() {
     const sys = (state && state.system) || {};
     const p = (state && state.power) || {};
     const scr = sys.screen || { brightness: 65, timeout_sec: 60, lock_enabled: false, dt2w: true, theme: 0 };
     const rcm = Number((p.rev_chg_mode ?? p.reverse_charge_mode) || 0);
-    const chgSusp = !!(p.chg_suspend ?? p.charge_suspend);
+    const cpol = Number((p.chg_policy ?? p.charge_policy) ?? ((p.chg_suspend ?? p.charge_suspend) ? 2 : 0));
     const curTheme = Number(scr.theme || 0);
     let prevTheme = curTheme;
 
@@ -3993,7 +4257,24 @@
     document.getElementById('main-view').innerHTML = `
       <section class="card">
         <div class="row-between" style="margin-bottom:8px;">
-          <h3 class="sec-title" style="margin:0;">电源与反向供电</h3>
+          <h3 class="sec-title" style="margin:0;">充电保护策略</h3>
+          <span class="badge ${cpol === 2 ? 'b-amber' : (cpol === 1 ? 'b-green' : 'b-blue')}" id="cp-mode-badge">${cpol === 2 ? '旁路直供' : (cpol === 1 ? '80% 保护' : '100% 满充')}</span>
+        </div>
+        <div class="seg-bar" style="margin-bottom:8px;">
+          ${[[0, '100% 满充'], [1, '80% 保护'], [2, '旁路直供']].map(([v, l]) =>
+            `<button class="seg-btn ${cpol === v ? 'active' : ''} cp-mode-btn" data-cpol="${v}">${l}</button>`
+          ).join('')}
+        </div>
+        <div class="muted" style="margin-bottom:14px;" id="cp-mode-desc">
+          ${cpol === 2
+            ? '启用硬件级零电流旁路直供，立即停止电池充放电并由 USB 直接供电'
+            : (cpol === 1
+                ? '充至或回落至 80% 后自动切入 USB 旁路直供，兼顾续航与寿命'
+                : '充至 100% 满电并维持直供保电（已关闭原厂 16 小时自动降电）')}
+        </div>
+
+        <div class="row-between" style="margin-bottom:8px;padding-top:12px;border-top:1px solid rgba(148,163,184,0.12);">
+          <h3 class="sec-title" style="margin:0;">反向供电模式</h3>
           <span class="badge ${rcm > 0 ? 'b-amber' : 'b-gray'}" id="rc-mode-badge">${rcm === 2 ? '18W 快充' : (rcm === 1 ? '供电+供网' : '反向供电关闭')}</span>
         </div>
         <div class="seg-bar" style="margin-bottom:8px;">
@@ -4001,20 +4282,20 @@
             `<button class="seg-btn ${rcm === v ? 'active' : ''} rc-mode-btn" data-rcm="${v}">${l}</button>`
           ).join('')}
         </div>
-        <div class="muted" style="margin-bottom:10px;" id="rc-mode-desc">
+        <div class="muted" style="margin-bottom:12px;" id="rc-mode-desc">
           ${rcm === 2
             ? '启用 18W 快充芯片供电（仅对外充电，暂停 USB 有线网络）'
             : (rcm === 1
                 ? '为外部设备供电，同时提供 USB 有线网络共享'
                 : '仅受电并提供 USB 有线网络，不对外供电')}
         </div>
-        <div class="row-between" style="margin-bottom:10px;">
-          <span>电池健康度 / 循环次数</span>
-          <b style="font-size:13px;">${p.soh_pct ?? 100}% · ${p.cycle_count ?? 0} 次</b>
+        <div class="row-between" style="margin-bottom:8px;">
+          <span>当前供电状态</span>
+          <b style="font-size:12.5px;" id="sys-pwr-live">${esc(fmtSysPowerLive(p))}</b>
         </div>
         <div class="row-between">
-          <span>旁路直供</span>
-          <label class="ios-switch"><input type="checkbox" id="pwr-bypass" ${chgSusp ? 'checked' : ''}><span class="ios-slider"></span></label>
+          <span>电池健康度 / 循环次数</span>
+          <b style="font-size:13px;" id="sys-pwr-soh">${p.soh_pct ?? 100}% · ${p.cycle_count ?? 0} 次</b>
         </div>
       </section>
 
@@ -4069,6 +4350,7 @@
           <a href="/cgi-bin/luci" class="btn-soft" style="text-decoration:none;">打开 LuCI 后台</a>
           <button class="btn-danger" id="sys-reboot-btn">重启设备</button>
         </div>
+        <button class="btn-soft full" id="sys-logout-btn" style="margin-top:10px;">退出当前登录</button>
       </section>
 
       <section class="card">
@@ -4130,32 +4412,65 @@
         }
       };
     });
-    document.getElementById('pwr-bypass').onchange = async (ev) => {
-      const enabled = ev.target.checked;
-      ev.target.disabled = true;
-      try {
-        const r = await api('charge_suspend', { enabled });
-        if (r && r.ok !== false) {
-          if (state) {
-            if (!state.power) state.power = {};
-            state.power.chg_suspend = enabled;
-            state.power.charge_suspend = enabled;
-          }
-          chgSuspOptimistic = enabled;
-          chgSuspOptimisticUntil = Date.now() + 2500;
-          toast(enabled ? '已启用充电保护（旁路直供）' : '已恢复电池正常充电');
-          setTimeout(() => pollStatus(false), 2200);
-        } else {
-          ev.target.checked = !enabled;
-          toast((r && r.error) || '切换充电保护失败', true);
-        }
-      } catch (e) {
-        ev.target.checked = !enabled;
-        if (!e || e.message !== 'AUTH') toast('切换充电保护失败', true);
-      } finally {
-        ev.target.disabled = false;
+    const applyCpModeDom = (polVal) => {
+      document.querySelectorAll('.cp-mode-btn').forEach(b => {
+        b.classList.toggle('active', Number(b.dataset.cpol) === polVal);
+      });
+      const badgeEl = document.getElementById('cp-mode-badge');
+      if (badgeEl) {
+        badgeEl.className = 'badge ' + (polVal === 2 ? 'b-amber' : (polVal === 1 ? 'b-green' : 'b-blue'));
+        badgeEl.textContent = polVal === 2 ? '旁路直供' : (polVal === 1 ? '80% 保护' : '100% 满充');
+      }
+      const descEl = document.getElementById('cp-mode-desc');
+      if (descEl) {
+        descEl.textContent = polVal === 2
+          ? '启用硬件级零电流旁路直供，立即停止电池充放电并由 USB 直接供电'
+          : (polVal === 1
+              ? '充至或回落至 80% 后自动切入 USB 旁路直供，兼顾续航与寿命'
+              : '充至 100% 满电并维持直供保电（已关闭原厂 16 小时自动降电）');
       }
     };
+    document.querySelectorAll('.cp-mode-btn').forEach(btn => {
+      btn.onclick = async () => {
+        const policy = Number(btn.dataset.cpol);
+        const curP = (state && state.power) || {};
+        const prevPol = Number((curP.chg_policy ?? curP.charge_policy) ?? ((curP.chg_suspend ?? curP.charge_suspend) ? 2 : 0));
+        applyCpModeDom(policy);
+        document.querySelectorAll('.cp-mode-btn').forEach(b => { b.disabled = true; });
+        try {
+          const r = await api('charge_policy', { policy });
+          if (r && r.ok !== false) {
+            if (state) {
+              if (!state.power) state.power = {};
+              state.power.chg_policy = policy;
+              state.power.charge_policy = policy;
+              state.power.chg_suspend = (policy === 2);
+              state.power.charge_suspend = (policy === 2);
+              if (policy === 2 && state.power.usb_online && !state.power.otg_out) {
+                state.power.charging = false;
+                state.power.mode = 'direct';
+                state.power.current_ma = 0;
+              }
+            }
+            chgPolOptimistic = policy;
+            chgPolOptimisticUntil = Date.now() + 2800;
+            updateHeader(state);
+            const liveEl = document.getElementById('sys-pwr-live');
+            if (liveEl && state && state.power) liveEl.textContent = fmtSysPowerLive(state.power);
+            toast(policy === 2 ? '已开启硬件旁路直供（停止电池充电）' : (policy === 1 ? '已启用 80% 充电保护' : '已切换至 100% 标准满充'));
+            setTimeout(() => pollStatus(false), 1800);
+          } else {
+            applyCpModeDom(prevPol);
+            toast((r && r.error) || '切换充电策略失败', true);
+          }
+        } catch (e) {
+          applyCpModeDom(prevPol);
+          if (!e || e.message !== 'AUTH') toast('切换充电策略失败', true);
+        } finally {
+          document.querySelectorAll('.cp-mode-btn').forEach(b => { b.disabled = false; });
+        }
+      };
+    });
 
     const brEl = document.getElementById('sc-br');
     brEl.oninput = () => { document.getElementById('sc-br-lbl').textContent = brEl.value + '%'; };
@@ -4273,6 +4588,32 @@
         toast('正在重启设备...');
       };
     };
+    const loBtn = document.getElementById('sys-logout-btn');
+    if (loBtn) {
+      loBtn.onclick = async () => {
+        loBtn.disabled = true;
+        try {
+          const curTok = token;
+          const hdrs = { 'Content-Type': 'application/json', 'X-U60-API': '1' };
+          if (curTok) hdrs['Authorization'] = 'Bearer ' + curTok;
+          await fetch(API + '?action=logout', {
+            method: 'POST',
+            headers: hdrs,
+            credentials: 'same-origin',
+            body: JSON.stringify({ action: 'logout', token: curTok })
+          }).catch(() => {});
+        } finally {
+          token = '';
+          sessionStorage.removeItem('u60_token');
+          localStorage.removeItem('u60_token');
+          const passEl = document.getElementById('login-pass');
+          if (passEl) passEl.value = '';
+          document.getElementById('login-modal').classList.remove('hidden');
+          loBtn.disabled = false;
+          toast('已退出当前登录');
+        }
+      };
+    }
   }
 
   // ---------- QR SHEET ----------
@@ -4330,9 +4671,15 @@
         st.power.rev_chg_mode = revChgOptimistic;
         st.power.reverse_charge_mode = revChgOptimistic;
       }
-      if (now < chgSuspOptimisticUntil && chgSuspOptimistic != null && st.power) {
-        st.power.chg_suspend = chgSuspOptimistic;
-        st.power.charge_suspend = chgSuspOptimistic;
+      if (now < chgPolOptimisticUntil && chgPolOptimistic != null && st.power) {
+        st.power.chg_policy = chgPolOptimistic;
+        st.power.charge_policy = chgPolOptimistic;
+        st.power.chg_suspend = (chgPolOptimistic === 2);
+        st.power.charge_suspend = (chgPolOptimistic === 2);
+        if (chgPolOptimistic === 2 && st.power.usb_online && !st.power.otg_out) {
+          st.power.charging = false;
+          st.power.mode = 'direct';
+        }
       }
       if (now < screenOptimisticUntil && screenOptimistic != null && st.system) {
         st.system.screen = Object.assign({}, st.system.screen || {}, screenOptimistic);
@@ -4372,6 +4719,11 @@
         renderActiveTab();
       } else if (curTab === 'home') {
         patchHomeLive(st);
+      } else if (curTab === 'sys') {
+        const pLive = document.getElementById('sys-pwr-live');
+        if (pLive) pLive.textContent = fmtSysPowerLive(st.power);
+        const pSoh = document.getElementById('sys-pwr-soh');
+        if (pSoh && st.power) pSoh.textContent = `${st.power.soh_pct ?? 100}% · ${st.power.cycle_count ?? 0} 次`;
       } else if (curTab === 'cell' && cellSub === 'nbr') {
         patchNbrLockBanner();
       } else if (curTab === 'hub' && hubSub === 'voice') {
@@ -4445,10 +4797,22 @@
     };
   });
 
+  (function initRememberPref() {
+    const remEl = document.getElementById('login-remember');
+    if (!remEl) return;
+    try {
+      if (localStorage.getItem('u60_remember_pref') === '1') remEl.checked = true;
+      remEl.addEventListener('change', () => {
+        try { localStorage.setItem('u60_remember_pref', remEl.checked ? '1' : '0'); } catch (e) {}
+      });
+    } catch (e) {}
+  })();
+
   document.getElementById('login-form').onsubmit = async (ev) => {
     ev.preventDefault();
     const username = document.getElementById('login-user').value.trim() || 'admin';
     const password = document.getElementById('login-pass').value;
+    const remember = !!(document.getElementById('login-remember') && document.getElementById('login-remember').checked);
     const errEl = document.getElementById('login-err');
     errEl.textContent = '';
     try {
@@ -4456,7 +4820,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ action: 'login', username, password })
+        body: JSON.stringify({ action: 'login', username, password, remember })
       });
       const j = await r.json();
       if (!r.ok || !j.ok) {
@@ -4464,7 +4828,18 @@
         return;
       }
       token = j.token || '';
-      if (token) localStorage.setItem('u60_token', token);
+      try {
+        localStorage.setItem('u60_remember_pref', remember ? '1' : '0');
+        if (token) {
+          if (remember) {
+            localStorage.setItem('u60_token', token);
+            sessionStorage.removeItem('u60_token');
+          } else {
+            sessionStorage.setItem('u60_token', token);
+            localStorage.removeItem('u60_token');
+          }
+        }
+      } catch (e) {}
       document.getElementById('login-modal').classList.add('hidden');
       await pollStatus(true);
     } catch (e) {
