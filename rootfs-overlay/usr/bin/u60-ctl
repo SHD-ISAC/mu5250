@@ -1194,9 +1194,22 @@ function sig_read_record(sequence) {
 	return rec;
 }
 
+function clamp_chg_limit(raw) {
+	let v = int(trim('' + (raw ?? '80')), 10);
+	if (v < 20) v = 20;
+	if (v > 95) v = 95;
+	return v;
+}
+
+function get_saved_chg_limit() {
+	let raw = fs.readfile('/data/openwrt-custom/state/charge_limit');
+	if (raw != null && trim(raw) != '') return clamp_chg_limit(raw);
+	return 80;
+}
+
 function parse_chg_policy_val(raw) {
 	let s = lc(trim('' + (raw ?? '0')));
-	if (s == '1' || s == '80' || s == 'care' || s == 'care80') return 1;
+	if (s == '1' || s == '80' || s == 'care' || s == 'care80' || s == 'limit') return 1;
 	if (s == '2' || s == 'bypass' || s == 'direct' || s == 'suspend') return 2;
 	return 0;
 }
@@ -1211,12 +1224,13 @@ function get_saved_chg_policy() {
 	return (lim > 0) ? 2 : 0;
 }
 
-function apply_chg_policy_hw(pol) {
+function apply_chg_policy_hw(pol, lim_arg) {
 	let cust_p = '/sys/class/power/zte_power/battery_zte/customer_mode';
 	let uip_p  = '/sys/class/power/zte_power/battery_zte/ui_chg_policy_mode';
 	let lim_p  = '/sys/class/power_supply/battery/charge_control_limit';
 	let rchg_p = '/sys/class/qcom-battery/restrict_chg';
 	let rcur_p = '/sys/class/qcom-battery/restrict_cur';
+	let chg_lim = clamp_chg_limit(lim_arg ?? get_saved_chg_limit());
 	if (fs.access(lim_p)) fs.writefile(lim_p, '0\n');
 
 	if (pol == 2) {
@@ -1239,8 +1253,28 @@ function apply_chg_policy_hw(pol) {
 
 	if (pol == 1) {
 		let cap = int(trim(fs.readfile('/sys/class/power_supply/battery/capacity') || '100'), 10);
+		if (chg_lim == 80) {
+			if (fs.access(rchg_p) && fs.access(rcur_p)) {
+				if (cap == 80) {
+					fs.writefile(rcur_p, '0\n');
+					fs.writefile(rchg_p, '1\n');
+				} else {
+					fs.writefile(rchg_p, '0\n');
+					fs.writefile(rcur_p, '1000000\n');
+				}
+			}
+			if (fs.access(uip_p) && int(trim(fs.readfile(uip_p) || '0'), 10) != 0)
+				fs.writefile(uip_p, '0\n');
+			if (!fs.access(cust_p)) return false;
+			if (int(trim(fs.readfile(cust_p) || '1'), 10) != 2) {
+				fs.writefile(cust_p, '2 960\n');
+				fs.writefile(cust_p, '1 1\n');
+				fs.writefile(cust_p, '2\n');
+			}
+			return true;
+		}
 		if (fs.access(rchg_p) && fs.access(rcur_p)) {
-			if (cap == 80) {
+			if (cap >= chg_lim) {
 				fs.writefile(rcur_p, '0\n');
 				fs.writefile(rchg_p, '1\n');
 			} else {
@@ -1251,12 +1285,9 @@ function apply_chg_policy_hw(pol) {
 		if (fs.access(uip_p) && int(trim(fs.readfile(uip_p) || '0'), 10) != 0)
 			fs.writefile(uip_p, '0\n');
 		if (!fs.access(cust_p)) return false;
-		if (int(trim(fs.readfile(cust_p) || '1'), 10) != 2) {
-			fs.writefile(cust_p, '2 960\n');
-			fs.writefile(cust_p, '1 1\n');
-			fs.writefile(cust_p, '2\n');
-		}
-		return true;
+		fs.writefile(cust_p, '2 960\n');
+		fs.writefile(cust_p, '1 1\n');
+		return fs.writefile(cust_p, '2 35000\n') != null;
 	}
 
 	if (fs.access(rchg_p)) fs.writefile(rchg_p, '0\n');
@@ -3214,6 +3245,7 @@ if (cmd == 'signaling') {
 	let sub = lc(trim('' + (ARGV[1] ?? 'status')));
 	if (sub == 'status' || sub == 'get') {
 		let pol  = get_saved_chg_policy();
+		let lim  = get_saved_chg_limit();
 		let cm   = int(trim(fs.readfile('/sys/class/power/zte_power/battery_zte/customer_mode') || '1'), 10);
 		let up   = int(trim(fs.readfile('/sys/class/power/zte_power/battery_zte/ui_chg_policy_mode') || '0'), 10);
 		let rchg = int(trim(fs.readfile('/sys/class/qcom-battery/restrict_chg') || '0'), 10);
@@ -3222,6 +3254,8 @@ if (cmd == 'signaling') {
 			ok: true,
 			chg_policy: pol,
 			charge_policy: pol,
+			chg_limit: lim,
+			charge_limit: lim,
 			chg_suspend: (pol == 2),
 			charge_suspend: (pol == 2),
 			zte_customer_mode: cm,
@@ -3231,14 +3265,51 @@ if (cmd == 'signaling') {
 		}));
 	} else {
 		let pol = parse_chg_policy_val(sub);
+		let lim = get_saved_chg_limit();
 		fs.mkdir('/data/openwrt-custom/state');
 		let saved = fs.writefile('/data/openwrt-custom/state/charge_policy', `${pol}\n`) != null;
-		let hw_ok = apply_chg_policy_hw(pol);
+		let hw_ok = apply_chg_policy_hw(pol, lim);
 		trigger_slow_refresh();
 		print(sprintf('%J\n', {
 			ok: saved && hw_ok,
 			chg_policy: pol,
 			charge_policy: pol,
+			chg_limit: lim,
+			charge_limit: lim,
+			chg_suspend: (pol == 2),
+			charge_suspend: (pol == 2)
+		}));
+	}
+} else if (cmd == 'charge-limit') {
+	let sub = lc(trim('' + (ARGV[1] ?? 'status')));
+	if (sub == 'status' || sub == 'get') {
+		let pol = get_saved_chg_policy();
+		let lim = get_saved_chg_limit();
+		print(sprintf('%J\n', {
+			ok: true,
+			chg_policy: pol,
+			charge_policy: pol,
+			chg_limit: lim,
+			charge_limit: lim,
+			chg_suspend: (pol == 2),
+			charge_suspend: (pol == 2)
+		}));
+	} else {
+		let lim = clamp_chg_limit(sub);
+		let en_arg = lc(trim('' + (ARGV[2] ?? '0')));
+		let activate = (en_arg == '1' || en_arg == 'true' || en_arg == 'enable');
+		fs.mkdir('/data/openwrt-custom/state');
+		let saved_lim = fs.writefile('/data/openwrt-custom/state/charge_limit', `${lim}\n`) != null;
+		let pol = activate ? 1 : get_saved_chg_policy();
+		let saved_pol = activate ? (fs.writefile('/data/openwrt-custom/state/charge_policy', '1\n') != null) : true;
+		let hw_ok = apply_chg_policy_hw(pol, lim);
+		trigger_slow_refresh();
+		print(sprintf('%J\n', {
+			ok: saved_lim && saved_pol && hw_ok,
+			chg_policy: pol,
+			charge_policy: pol,
+			chg_limit: lim,
+			charge_limit: lim,
 			chg_suspend: (pol == 2),
 			charge_suspend: (pol == 2)
 		}));
@@ -3246,14 +3317,17 @@ if (cmd == 'signaling') {
 } else if (cmd == 'charge-suspend') {
 	let en = (ARGV[1] == '1' || ARGV[1] == 'true');
 	let pol = en ? 2 : 0;
+	let lim = get_saved_chg_limit();
 	fs.mkdir('/data/openwrt-custom/state');
 	let saved = fs.writefile('/data/openwrt-custom/state/charge_policy', `${pol}\n`) != null;
-	let hw_ok = apply_chg_policy_hw(pol);
+	let hw_ok = apply_chg_policy_hw(pol, lim);
 	trigger_slow_refresh();
 	print(sprintf('%J\n', {
 		ok: saved && hw_ok,
 		chg_policy: pol,
 		charge_policy: pol,
+		chg_limit: lim,
+		charge_limit: lim,
 		chg_suspend: en,
 		charge_suspend: en
 	}));
