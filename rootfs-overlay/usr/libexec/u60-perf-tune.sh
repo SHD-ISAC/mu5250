@@ -4,30 +4,50 @@ set -u
 
 MODE="${1:-all}"
 
+resolve_gipaconfig() {
+	if [ -n "${U60_FORCE_GIPACONFIG:-}" ]; then
+		printf '%s\n' "$U60_FORCE_GIPACONFIG"
+		return 0
+	fi
+	if [ ! -f /data/openwrt-custom/state/ipa-accel.disabled ] && \
+	   [ -c /dev/ipa ] && [ -c /dev/ipaNatTable ] && [ -c /dev/wwan_ioctl ] && \
+	   { [ -x /usr/bin/ipacm ] || [ -x /proc/1/root/usr/bin/ipacm ]; } && \
+	   { [ -x /data/openwrt-custom/current/etc/init.d/u60-ipacm ] || [ -x /etc/init.d/u60-ipacm ]; }; then
+		printf '0x46d\n'
+	else
+		printf '0\n'
+	fi
+}
+
 tune_ini_file() {
 	f="$1"
 	[ -f "$f" ] && [ ! -L "$f" ] || return 0
+	_ipa_cfg="$(resolve_gipaconfig)"
 	# Single-pass POSIX awk update (preserves inode/mode via cat redirect, works with any BusyBox awk):
 	# - Unlock 6 GHz 320 MHz EHT (oem_6g_support_disable=0, BandCapability=7)
-	# - Disable dead IPA WDI3 hijack in OpenWrt bridge mode (gIPAConfig=0, hostArpOffload=0, hostNSOffload=0)
-	# - Match Stock B31 TSOEnable=0 & disable WCN7851 FISA UDP frag_list chaining (dp_rx_fisa_enable=0)
-	#   while keeping standard Linux GRO (GROEnable=1) so forwarded Wi-Fi TCP/UDP upload never stalls
+	# - Enable Qualcomm WCN7851 WDI3 <-> IPAv5.5 HW offload (gIPAConfig=0x46d) when u60-ipacm is active,
+	#   preserving Stock B31 hardware RX FST + FISA aggregation (dp_rx_fisa_enable=1, dp_rx_fst_in_cmem=1),
+	#   or automatically fall back to gIPAConfig=0 + dp_rx_fisa_enable=0 when running pure software forwarding
+	# - Unlock full 30 dBm (1000 mW) INI TX power ceiling on 2.4 GHz & 5/6 GHz (TxPower2g=30, TxPower5g=30)
 	# - Expand host TX descriptor rings (512 -> 2048) so Wi-Fi 7 160/320MHz A-MPDU never starves
 	# - Lower packet-rate bus-bandwidth thresholds (600 / 1500) so GRO super-frames vote PCIe Gen3 + high SNOC/DDR
 	# - Pin dp_rx_threads onto CPU1..CPU3 (0xe = 14) away from CPU0
-	awk '
+	awk -v ipa_cfg="$_ipa_cfg" '
 	BEGIN {
+		fisa = (ipa_cfg != "0" && ipa_cfg != "0x0" && ipa_cfg != "") ? "1" : "0"
 		kv["oem_6g_support_disable"] = "0"
 		kv["BandCapability"] = "7"
-		kv["gIPAConfig"] = "0"
+		kv["gIPAConfig"] = ipa_cfg
+		kv["TxPower2g"] = "30"
+		kv["TxPower5g"] = "30"
 		kv["hostArpOffload"] = "0"
 		kv["hostNSOffload"] = "0"
 		kv["TSOEnable"] = "0"
 		kv["GROEnable"] = "1"
-		kv["dp_rx_fisa_enable"] = "0"
-		kv["dp_rx_fst_in_cmem"] = "0"
+		kv["dp_rx_fisa_enable"] = fisa
+		kv["dp_rx_fst_in_cmem"] = fisa
 		kv["dp_rx_flow_search_table_size"] = "256"
-		kv["dp_rx_fisa_lru_del_enable"] = "0"
+		kv["dp_rx_fisa_lru_del_enable"] = fisa
 		kv["dp_rx_refill_buff_pool"] = "1"
 		kv["dp_reo_dst_ring"] = "3584"
 		kv["dp_max_clients"] = "64"
@@ -45,29 +65,31 @@ tune_ini_file() {
 		order[1]  = "oem_6g_support_disable"
 		order[2]  = "BandCapability"
 		order[3]  = "gIPAConfig"
-		order[4]  = "hostArpOffload"
-		order[5]  = "hostNSOffload"
-		order[6]  = "TSOEnable"
-		order[7]  = "GROEnable"
-		order[8]  = "dp_rx_fisa_enable"
-		order[9]  = "dp_rx_fst_in_cmem"
-		order[10] = "dp_rx_flow_search_table_size"
-		order[11] = "dp_rx_fisa_lru_del_enable"
-		order[12] = "dp_rx_refill_buff_pool"
-		order[13] = "dp_reo_dst_ring"
-		order[14] = "dp_max_clients"
-		order[15] = "cfr_disable"
-		order[16] = "spectral_disable"
-		order[17] = "gRuntimePM"
-		order[18] = "gRuntimePMDelay"
-		order[19] = "dp_tx_desc"
-		order[20] = "dp_tx_ext_desc"
-		order[21] = "dp_tx_compl_ring_size"
-		order[22] = "gBusBandwidthHighThreshold"
-		order[23] = "gBusBandwidthVeryHighThreshold"
-		order[24] = "RX_THREAD_CPU_AFFINITY_MASK"
-		order[25] = "RX_THREAD_UL_CPU_AFFINITY_MASK"
-		n_keys = 25
+		order[4]  = "TxPower2g"
+		order[5]  = "TxPower5g"
+		order[6]  = "hostArpOffload"
+		order[7]  = "hostNSOffload"
+		order[8]  = "TSOEnable"
+		order[9]  = "GROEnable"
+		order[10] = "dp_rx_fisa_enable"
+		order[11] = "dp_rx_fst_in_cmem"
+		order[12] = "dp_rx_flow_search_table_size"
+		order[13] = "dp_rx_fisa_lru_del_enable"
+		order[14] = "dp_rx_refill_buff_pool"
+		order[15] = "dp_reo_dst_ring"
+		order[16] = "dp_max_clients"
+		order[17] = "cfr_disable"
+		order[18] = "spectral_disable"
+		order[19] = "gRuntimePM"
+		order[20] = "gRuntimePMDelay"
+		order[21] = "dp_tx_desc"
+		order[22] = "dp_tx_ext_desc"
+		order[23] = "dp_tx_compl_ring_size"
+		order[24] = "gBusBandwidthHighThreshold"
+		order[25] = "gBusBandwidthVeryHighThreshold"
+		order[26] = "RX_THREAD_CPU_AFFINITY_MASK"
+		order[27] = "RX_THREAD_UL_CPU_AFFINITY_MASK"
+		n_keys = 27
 		printed_end = 0
 	}
 	{
@@ -112,6 +134,21 @@ tune_ini_file() {
 }
 
 tune_ini_all() {
+	if [ -d /sys/module/wlan ] && [ ! -f /dev/.u60-wlan-gipaconfig ]; then
+		for _cur_ini in \
+			/proc/1/root/etc/misc/wifi/WCNSS_qcom_cfg.ini \
+			/data/openwrt-custom/state/WCNSS_qcom_cfg.ini \
+			/etc/misc/wifi/WCNSS_qcom_cfg.ini
+		do
+			if [ -f "$_cur_ini" ]; then
+				_cur_g="$(awk -F= '/^gIPAConfig=/{gsub(/[ \t\r]/,"",$2); print $2; exit}' "$_cur_ini" 2>/dev/null || :)"
+				if [ -n "$_cur_g" ]; then
+					printf '%s\n' "$_cur_g" > /dev/.u60-wlan-gipaconfig 2>/dev/null || :
+					break
+				fi
+			fi
+		done
+	fi
 	if [ ! -f /data/openwrt-custom/state/WCNSS_qcom_cfg.ini ]; then
 		for _src in \
 			/data/openwrt-custom/state/WCNSS_qcom_cfg.ini.stock \
@@ -286,6 +323,9 @@ tune_runtime() {
 		sysctl -qw net.core.default_qdisc=fq_codel 2>/dev/null || :
 	fi
 	echo 32768 > /proc/sys/net/core/rps_sock_flow_entries 2>/dev/null || :
+	[ -w /proc/sys/net/netfilter/nf_conntrack_tcp_be_liberal ] && echo 1 > /proc/sys/net/netfilter/nf_conntrack_tcp_be_liberal 2>/dev/null || :
+	[ -w /proc/sys/net/netfilter/nf_conntrack_acct ] && echo 1 > /proc/sys/net/netfilter/nf_conntrack_acct 2>/dev/null || :
+	[ -w /proc/sys/net/netfilter/nf_conntrack_pkt_threshold ] && echo 5 > /proc/sys/net/netfilter/nf_conntrack_pkt_threshold 2>/dev/null || :
 	for wdev in wlan0 wlan2; do
 		[ -d "/sys/class/net/$wdev" ] && ip link set dev "$wdev" txqueuelen 1000 2>/dev/null || :
 	done
