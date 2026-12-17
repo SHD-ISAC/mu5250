@@ -339,6 +339,7 @@ void state_init(u60_state_t *s)
     s->bat_pct = 100;
     s->bat_cap_mah = 10000;
     s->bat_health_pct = 100;
+    s->chg_limit = 80;
     seed_recent_day_labels(s);
     s->theme_idx = 0;
     s->brightness = 65;
@@ -1498,6 +1499,23 @@ int state_poll(u60_state_t *s, uint32_t now_ms)
             }
             s->chg_suspend = (s->chg_policy == 2);
         }
+        {
+            int live_lim = (int)read_sysfs_long("/data/openwrt-custom/state/charge_limit", 80);
+            live_lim = (int)json_get_int(js, "chg_limit", live_lim);
+            if (live_lim < 20) live_lim = 20;
+            if (live_lim > 95) live_lim = 95;
+            if (ms_before(now_ms, s->chg_lim_pend_until)) {
+                if ((now_ms - s->chg_lim_cmd_ms) >= 1200 && live_lim == s->chg_lim_pend_val) {
+                    s->chg_lim_pend_until = 0;
+                    s->chg_limit = live_lim;
+                } else {
+                    s->chg_limit = s->chg_lim_pend_val;
+                }
+            } else {
+                s->chg_lim_pend_until = 0;
+                s->chg_limit = live_lim;
+            }
+        }
         json_get(js, "power_mode", s->power_mode, sizeof(s->power_mode));
         if (ms_before(now_ms, s->chg_pol_pend_until) && s->chg_policy == 2 && s->plugged && !s->otg_out) {
             s->charging = 0;
@@ -1873,6 +1891,12 @@ int state_poll(u60_state_t *s, uint32_t now_ms)
     long qcom_rchg = read_sysfs_long("/sys/class/qcom-battery/restrict_chg", 0);
     long qcom_rcur = read_sysfs_long("/sys/class/qcom-battery/restrict_cur", 1000000);
     int  hw_zero_bp = (qcom_rchg > 0 && qcom_rcur <= 0);
+    if (!ms_before(now_ms, s->chg_lim_pend_until)) {
+        long saved_lim = read_sysfs_long("/data/openwrt-custom/state/charge_limit", 80);
+        if (saved_lim < 20) saved_lim = 20;
+        if (saved_lim > 95) saved_lim = 95;
+        s->chg_limit = (int)saved_lim;
+    }
     if (!ms_before(now_ms, s->chg_pol_pend_until)) {
         long saved_cp = read_sysfs_long("/data/openwrt-custom/state/charge_policy", -1);
         if (saved_cp >= 0 && saved_cp <= 2)
@@ -1905,7 +1929,10 @@ int state_poll(u60_state_t *s, uint32_t now_ms)
             if (usb_in && !s->otg_out) {
                 if (s->chg_policy == 2 || hw_zero_bp) {
                     if (cur_ma <= 45 || ms_before(now_ms, s->chg_pol_pend_until)) hold_bypass = 1;
-                } else if (s->chg_policy == 1 || zte_cm == 2) {
+                } else if (s->chg_policy == 1) {
+                    int lim = (s->chg_limit >= 20 && s->chg_limit <= 95) ? s->chg_limit : 80;
+                    if (s->bat_pct >= lim && (st_mbb == 3 || ev_chg == 4 || cur_ma <= 45)) hold_bypass = 1;
+                } else if (zte_cm == 2) {
                     if (s->bat_pct >= 80 && (st_mbb == 3 || ev_chg == 4 || cur_ma <= 45)) hold_bypass = 1;
                 } else if (s->bat_pct >= 100 && (live_full || st_mbb == 3 || cur_ma <= 45)) {
                     hold_bypass = 1;
@@ -2678,6 +2705,35 @@ void state_act_chg_policy_set(u60_state_t *s, int pol, uint32_t now_ms)
     }
     char cmd[128];
     snprintf(cmd, sizeof(cmd), "/usr/bin/u60-ctl charge-policy %d", pol);
+    run_bg(cmd);
+}
+
+void state_act_chg_limit_set(u60_state_t *s, int limit, int activate_policy, uint32_t now_ms)
+{
+    if (!s) return;
+    if (limit < 20) limit = 20;
+    if (limit > 95) limit = 95;
+    s->chg_limit = limit;
+    if (activate_policy) {
+        s->chg_policy = 1;
+        s->chg_suspend = 0;
+        if (s->plugged && !s->otg_out && s->bat_pct >= limit) {
+            s->charging = 0;
+            snprintf(s->power_mode, sizeof(s->power_mode), "direct");
+        }
+    }
+    if (now_ms > 0) {
+        s->chg_lim_pend_val = limit;
+        s->chg_lim_cmd_ms = now_ms;
+        s->chg_lim_pend_until = ms_deadline(now_ms, 3000);
+        if (activate_policy) {
+            s->chg_pol_pend_val = 1;
+            s->chg_pol_cmd_ms = now_ms;
+            s->chg_pol_pend_until = ms_deadline(now_ms, 3000);
+        }
+    }
+    char cmd[128];
+    snprintf(cmd, sizeof(cmd), "/usr/bin/u60-ctl charge-limit %d%s", limit, activate_policy ? " 1" : "");
     run_bg(cmd);
 }
 
