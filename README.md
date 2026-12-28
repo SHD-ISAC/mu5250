@@ -1,3 +1,5 @@
+> **归档与迁移提示**：本仓库停留在上游 [`Jack-bin183/openwrt-Mu5250@25f30c7b`](https://github.com/Jack-bin183/openwrt-Mu5250/commit/25f30c7bc1f38c32603b7e93f7a0508e7daffdde) 对应基线，已停止维护并计划归档。后续开发已迁移至基于主线内核双槽架构的新仓库：[`SHD-ISAC/mwrt-mu5250`](https://github.com/SHD-ISAC/mwrt-mu5250)。
+
 # ZTE U60 Pro (`MU5250`) OpenWrt 25.12.6 移植源码工程
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
